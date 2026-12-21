@@ -1,14 +1,10 @@
+# Up to 0.4.2 this timer saved failures every 30 seconds; the service now saves
+# them as they happen, and nothing starts this. An update would leave a timer
+# still running from before as a failed unit if its file were gone: with this
+# one, systemd stops it. Remove it once nobody updates from 0.4.2.
 [Unit]
-Description=Periodically persist Wall-in-One runtime wallpaper health
-PartOf=wall-in-one.service
-BindsTo=wall-in-one.service
-After=wall-in-one.service
+Description=Retired Wall-in-One health timer
+StopWhenUnneeded=yes
 
 [Timer]
-OnActiveSec=30s
-# Schedule from completion rather than activation: a slow one-shot can never
-# overlap another Python authoring scan/write.
-OnUnitInactiveSec=30s
-AccuracySec=5s
-Persistent=false
-Unit=wall-in-one-health-sync.service
+OnActiveSec=1week

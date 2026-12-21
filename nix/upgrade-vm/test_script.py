@@ -34,7 +34,7 @@ RUNTIME_REL = f"{STATE_REL}/runtime.toml"
 OVERRIDES = f"{STATE}/runtime-overrides.toml"
 OVERRIDES_REL = f"{STATE_REL}/runtime-overrides.toml"
 RUNTIME_SOCKET = f"{RUNTIME_DIR}/wall-in-one-runtime.sock"
-HEALTH = "wall-in-one-health-sync.service"
+TIMER = "wall-in-one-health-sync.timer"
 #: The fixture's default playlist ("Evenings", all video), which plays at the
 #: seeded clock because no timed rule is active then.
 EVENINGS = "bd7adc21870f0664"
@@ -116,7 +116,7 @@ def prop(name: str, unit: str = "wall-in-one.service") -> str:
 
 
 def check_loaded(package: str) -> None:
-    """The user manager holds this package's three units, verbatim."""
+    """The user manager holds this package's service, verbatim."""
     fragment = prop("FragmentPath")
     resolved = machine.succeed(f"readlink -e {q(fragment)}").strip()
     assert resolved == f"{package}/share/systemd/user/wall-in-one.service", (fragment, resolved)
@@ -127,8 +127,6 @@ def check_loaded(package: str) -> None:
     assert f"{package}/bin/wall-in-one-service --check-config" in prepare, prepare
     stop = prop("ExecStop")
     assert f"{package}/bin/wall-in-one --sync-runtime-health-on-stop" in stop, stop
-    health = prop("ExecStart", HEALTH)
-    assert f"{package}/bin/wall-in-one --sync-runtime-health" in health, health
 
 
 def check_running(package: str) -> str:
@@ -153,23 +151,9 @@ def restart() -> None:
     machine.wait_for_file(RUNTIME_SOCKET)
 
 
-def wait_health_sync(package: str) -> None:
-    """Wait for one complete run of the health-sync timer's job from ``package``.
-
-    After `daemon-reload` the timer keeps firing, but with the newly linked
-    release's command: that is the mixed window's one unattended writer.
-    """
-    before = prop("InvocationID", HEALTH)
-    deadline = time.monotonic() + 90
-    while True:
-        current = prop("InvocationID", HEALTH)
-        if current not in ("", before) and prop("ActiveState", HEALTH) == "inactive":
-            break
-        assert time.monotonic() < deadline, f"no health sync ran ({before} -> {current})"
-        time.sleep(1)
-    assert prop("Result", HEALTH) == "success", prop("Result", HEALTH)
-    command = prop("ExecStart", HEALTH)
-    assert f"path={package}/bin/wall-in-one " in command, command
+def idle() -> None:
+    """Long enough for anything the service would do by itself."""
+    time.sleep(20)
 
 
 def log_lines() -> list[str]:
@@ -477,13 +461,18 @@ with subtest("a: v0.1.4 starts on the golden profile and applies a wallpaper"):
 with subtest("b: v0.3.0 installed; the mixed window, then its first start and idle"):
     b_start = snapshot()
     old_pid = check_running(OLD)
+    assert prop("ActiveState", TIMER) == "active", prop("ActiveState", TIMER)
     install(NEW)
     assert check_running(OLD) == old_pid
+    # v0.1.4's health timer, still running, is stopped rather than failed.
+    machine.wait_until_succeeds(
+        user(f"systemctl --user show -p ActiveState --value {TIMER} | grep -Fx inactive"), timeout=10
+    )
     mixed = status(NEW)
     assert mixed["runtime_executable"] == f"{OLD}/bin/wall-in-one-service", mixed
     assert mixed["runtime_instance"] == started["runtime_instance"], mixed
     observe("b: --update-status in the mixed window", run(f"{NEW}/bin/wall-in-one --update-status"))
-    wait_health_sync(NEW)
+    idle()
     b_window = snapshot()
     window_writes = writes("b: mixed window", b_start, b_window)
     expect("b: the mixed window writes nothing", lambda: harness.check_changes(window_writes, ()))
@@ -501,7 +490,7 @@ with subtest("b: v0.3.0 installed; the mixed window, then its first start and id
     assert updated["loaded_overrides_sha256"] is None, updated
     assert updated["cycle_interval_seconds"] == GLOBAL_INTERVAL, updated
     observe("b: applied", wait_applied(new_pid, since))
-    wait_health_sync(NEW)
+    idle()
     b_first = snapshot()
     observe("b: service journal", journal("wall-in-one.service", mark))
     first_writes = writes("b: v0.3.0 first start and idle", b_window, b_first)
@@ -534,7 +523,7 @@ with subtest("b: v0.3.0 installed; the mixed window, then its first start and id
             "runtime.toml changed meaning",
         ),
     )
-    wait_health_sync(NEW)
+    idle()
     b_idle = snapshot()
     idle_writes = writes("b: v0.3.0 idle again", b_first, b_idle)
     expect("b: a second idle writes nothing", lambda: harness.check_changes(idle_writes, ()))
@@ -650,7 +639,7 @@ with subtest("c: v0.3.0 uses a per-playlist interval, a rule name and the displa
 with subtest("c2: this build's service restarts on the profile c left"):
     # The upgrade direction on a profile with bumped stores and an overrides
     # file: the packaged service starts again, loads the overrides, applies a
-    # wallpaper and syncs health, and the start writes only the first-start
+    # wallpaper, and the start writes only the first-start
     # whitelist. Nothing c wrote is lost, directly: the stores, the overrides
     # and runtime.toml are byte for byte what c left.
     c2_start = snapshot()
@@ -667,7 +656,7 @@ with subtest("c2: this build's service restarts on the profile c left"):
     )
     observe("c2: status after the restart", restarted)
     observe("c2: applied", wait_applied(new_pid, since))
-    wait_health_sync(NEW)
+    idle()
     c2_done = snapshot()
     observe("c2: service journal", journal("wall-in-one.service", mark))
     c2_writes = writes("c2: restart and idle", c2_start, c2_done)

@@ -27,7 +27,6 @@ DATA_DIR = Path(wall_in_one.__file__).resolve().parent / "data"
 DESKTOP_PATH = DATA_DIR / f"{paths.APPLICATION_ID}.desktop"
 ICON_PATH = DATA_DIR / f"{paths.APPLICATION_ID}.svg"
 SYSTEMD_PATH = DATA_DIR / "systemd" / "wall-in-one.service"
-HEALTH_SERVICE_PATH = DATA_DIR / "systemd" / "wall-in-one-health-sync.service"
 HEALTH_TIMER_PATH = DATA_DIR / "systemd" / "wall-in-one-health-sync.timer"
 PYPROJECT_PATH = ROOT / "pyproject.toml"
 CARGO_TOML_PATH = ROOT / "service" / "Cargo.toml"
@@ -227,35 +226,16 @@ def test_the_systemd_unit_runs_the_windowless_service() -> None:
     assert service["RestartSec"] == "5"
     assert parser["Unit"]["StartLimitIntervalSec"] == "60"
     assert parser["Unit"]["StartLimitBurst"] == "5"
-    assert parser["Unit"]["Wants"] == "wall-in-one-health-sync.timer"
-    assert parser["Unit"]["Before"] == "wall-in-one-health-sync.timer"
+    # Ordered against a timer, it could not stop without an ordering cycle.
+    assert "timer" not in "".join(parser["Unit"].values())
     assert parser["Install"]["WantedBy"] == "graphical-session.target"
 
 
-def test_the_health_timer_is_coupled_bounded_and_non_overlapping() -> None:
-    service_parser = DesktopParser()
-    service_parser.read_string(HEALTH_SERVICE_PATH.read_text(encoding="utf-8"))
-    timer_parser = DesktopParser()
-    timer_parser.read_string(HEALTH_TIMER_PATH.read_text(encoding="utf-8"))
-
-    health = service_parser["Service"]
-    assert service_parser["Unit"]["PartOf"] == "wall-in-one.service"
-    assert service_parser["Unit"]["After"] == "wall-in-one.service"
-    assert health["Type"] == "oneshot"
-    assert health["ExecStart"] == "wall-in-one --sync-runtime-health"
-    assert health["SuccessExitStatus"] == "3"
-    assert health["StandardOutput"] == "null"
-
-    timer = timer_parser["Timer"]
-    assert timer_parser["Unit"]["PartOf"] == "wall-in-one.service"
-    assert timer_parser["Unit"]["BindsTo"] == "wall-in-one.service"
-    assert timer_parser["Unit"]["After"] == "wall-in-one.service"
-    assert timer["OnActiveSec"] == "30s"
-    assert timer["OnUnitInactiveSec"] == "30s"
-    assert timer["AccuracySec"] == "5s"
-    assert timer["Persistent"] == "false"
-    assert timer["Unit"] == "wall-in-one-health-sync.service"
-    assert "Install" not in timer_parser
+def test_the_retired_health_timer_only_lets_systemd_stop_an_old_one() -> None:
+    parser = DesktopParser()
+    parser.read_string(HEALTH_TIMER_PATH.read_text(encoding="utf-8"))
+    assert parser["Unit"]["StopWhenUnneeded"] == "yes"
+    assert "Install" not in parser
 
 
 def test_the_icon_is_an_svg_that_parses_and_scales(icon: ElementTree.Element) -> None:
@@ -304,7 +284,6 @@ def test_the_distribution_carries_all_desktop_assets() -> None:
         DESKTOP_PATH,
         ICON_PATH,
         SYSTEMD_PATH,
-        HEALTH_SERVICE_PATH,
         HEALTH_TIMER_PATH,
     ):
         relative = f"data/{path.name}"

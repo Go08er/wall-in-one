@@ -201,8 +201,6 @@
               $out/share/icons/hicolor/scalable/apps/${applicationId}.svg
             install -Dm644 src/wall_in_one/data/systemd/wall-in-one.service \
               $out/share/systemd/user/wall-in-one.service
-            install -Dm644 src/wall_in_one/data/systemd/wall-in-one-health-sync.service \
-              $out/share/systemd/user/wall-in-one-health-sync.service
             install -Dm644 src/wall_in_one/data/systemd/wall-in-one-health-sync.timer \
               $out/share/systemd/user/wall-in-one-health-sync.timer
             install -Dm755 ${wall-in-one-service}/bin/wall-in-one-service \
@@ -220,10 +218,6 @@
               "ExecStop=-${pkgs.coreutils}/bin/timeout" \
               --replace-fail " wall-in-one --sync-runtime-health-on-stop" \
               " $out/bin/wall-in-one --sync-runtime-health-on-stop"
-            substituteInPlace \
-              $out/share/systemd/user/wall-in-one-health-sync.service \
-              --replace-fail "ExecStart=wall-in-one" \
-              "ExecStart=$out/bin/wall-in-one"
           '';
 
           # buildPythonApplication's wrapper and wrapGAppsHook4's wrapper both
@@ -540,7 +534,6 @@
                     -o "rendered-$size.png"
                 done
                 unit=${wall-in-one}/share/systemd/user/wall-in-one.service
-                health=${wall-in-one}/share/systemd/user/wall-in-one-health-sync.service
                 timer=${wall-in-one}/share/systemd/user/wall-in-one-health-sync.timer
                 grep -F 'ExecStartPre=${wall-in-one}/bin/wall-in-one --service-startup-prepare' "$unit"
                 grep -F 'ExecStartPre=${wall-in-one}/bin/wall-in-one-service --check-config' "$unit"
@@ -553,12 +546,8 @@
                 # installed ExecStop. Coreutils accepts decimal seconds, not
                 # millisecond suffixes such as 750ms.
                 ${pkgs.coreutils}/bin/timeout --signal=TERM --kill-after=0.1s 2s ${pkgs.coreutils}/bin/true
-                grep -F 'Wants=wall-in-one-health-sync.timer' "$unit"
-                grep -F 'ExecStart=${wall-in-one}/bin/wall-in-one --sync-runtime-health' "$health"
-                grep -F 'StandardOutput=null' "$health"
-                grep -F 'OnUnitInactiveSec=30s' "$timer"
-                grep -F 'Persistent=false' "$timer"
-                grep -F 'BindsTo=wall-in-one.service' "$timer"
+                ! grep -F 'health-sync' "$unit"
+                grep -Fx 'StopWhenUnneeded=yes' "$timer"
                 test -x ${wall-in-one}/bin/wall-in-one-service
                 # Exercise the installed Python wrapper as a program, not only
                 # its executable bit.  An interpreter/wrapper closure mistake

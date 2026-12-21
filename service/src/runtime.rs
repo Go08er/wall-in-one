@@ -1138,6 +1138,8 @@ pub struct Runtime<D: WallpaperDriver> {
     pending_routes: HashMap<String, PendingRouteAutomatic>,
     taboo: HashMap<EntryKey, TabooEntry>,
     taboo_order: Vec<EntryKey>,
+    /// An entry was marked taboo since `take_new_taboo` last asked.
+    new_taboo: bool,
     /// The Wallpaper Engine items the driver would not start in this
     /// document generation, by the item an entry renders
     /// (`Entry::rendered_scene`), with why: a web page while web wallpapers
@@ -1231,6 +1233,7 @@ impl<D: WallpaperDriver> Runtime<D> {
             pending_routes: HashMap::new(),
             taboo,
             taboo_order,
+            new_taboo: false,
             refused_scenes: Refusals::default(),
             authoritative_generation: 0,
             routes: HashMap::new(),
@@ -1260,6 +1263,12 @@ impl<D: WallpaperDriver> Runtime<D> {
 
     pub fn should_quit(&self) -> bool {
         self.quit
+    }
+
+    /// Whether an entry was marked taboo since this was last asked: one the
+    /// app has not saved yet.
+    pub fn take_new_taboo(&mut self) -> bool {
+        std::mem::take(&mut self.new_taboo)
     }
 
     pub fn battery_policy_enabled(&self) -> bool {
@@ -2561,6 +2570,7 @@ impl<D: WallpaperDriver> Runtime<D> {
             return;
         }
 
+        self.new_taboo = true;
         promote_taboo_status_key(&mut self.taboo_order, key);
     }
 

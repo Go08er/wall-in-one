@@ -474,7 +474,7 @@ def test_newer_pairings_are_never_narrowed_by_unattended_health_sync(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The 30-second health sync must not rewrite a file a newer build saved."""
+    """The health sync must not rewrite a file a newer build saved."""
     item = _media(tmp_path)
     _write_runtime_config()
     target = pairings.state_path()

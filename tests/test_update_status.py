@@ -44,16 +44,6 @@ def current_units(root: Path) -> tuple[update_status.Unit, ...]:
                 **{name: () for name in update_status.EXTRA_COMMANDS},
             },
         ),
-        update_status.Unit(
-            "wall-in-one-health-sync.service",
-            "loaded",
-            commands={
-                "ExecStartPre": (),
-                "ExecStart": (command(app, (app, "--sync-runtime-health")),),
-                "ExecStop": (),
-                **{name: () for name in update_status.EXTRA_COMMANDS},
-            },
-        ),
     )
 
 
@@ -71,7 +61,6 @@ def mock_units(
         "ExecStartPre",
         "ExecStart",
         "ExecStop",
-        "health",
         "needs_reload",
         "not-loaded",
         "unknown-source",
@@ -90,10 +79,8 @@ def test_new_runtime_cannot_hide_an_old_or_unverified_next_start(
     root = tmp_path / "new"
     current = current_units(root)
     old = current_units(tmp_path / "old")
-    main, health = current
-    if field == "health":
-        health = old[1]
-    elif field == "needs_reload":
+    (main,) = current
+    if field == "needs_reload":
         main = replace(main, needs_reload=True)
     elif field == "not-loaded":
         main = replace(main, state="not-loaded")
@@ -112,7 +99,7 @@ def test_new_runtime_cannot_hide_an_old_or_unverified_next_start(
         )
     elif field == "extra-post-start":
         main = replace(
-            main, commands={**main.commands, "ExecStartPost": old[1].commands["ExecStart"]}
+            main, commands={**main.commands, "ExecStartPost": old[0].commands["ExecStart"]}
         )
     elif field == "unsupported-startup-argument":
         command = main.commands["ExecStart"][0]
@@ -127,7 +114,7 @@ def test_new_runtime_cannot_hide_an_old_or_unverified_next_start(
         )
     elif field != "unknown-source":
         main = replace(main, commands={**main.commands, field: old[0].commands[field]})
-    mock_units(monkeypatch, root, (main, health))
+    mock_units(monkeypatch, root, (main,))
     if field == "unknown-source":
         monkeypatch.setattr(update_status, "package_root", lambda: None)
     monkeypatch.setattr(
@@ -296,11 +283,11 @@ def test_structured_bus_reader_inspects_without_starting_or_reloading_units(
             update_status._read_units("unix:path=/never-contacted", 5.0)
     else:
         found = update_status._read_units("unix:path=/never-contacted", 5.0)
-        assert found is not None and len(found) == 2
+        assert found is not None and len(found) == 1
         assert found[0].commands == units[0].commands
     assert events[-1] == "closed"
     assert events.count("GetNameOwner") == 2
-    assert events.count("LoadUnit") == (0 if initially_loaded else 2)
+    assert events.count("LoadUnit") == (0 if initially_loaded else 1)
 
 
 @pytest.mark.parametrize(

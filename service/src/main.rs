@@ -7,6 +7,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -82,6 +83,51 @@ struct StartupRetry {
     next_attempt: Instant,
     first_error: String,
     authoritative_generation: u64,
+}
+
+/// Has the app save which wallpapers failed. It asks this service for them, so
+/// it is never waited for. One runs at a time; a failure found meanwhile gets
+/// its own save after it.
+struct FailureSave {
+    app: PathBuf,
+    wanted: bool,
+    running: Option<Child>,
+}
+
+impl FailureSave {
+    fn new(app: PathBuf) -> Self {
+        Self {
+            app,
+            wanted: false,
+            running: None,
+        }
+    }
+
+    fn poll(&mut self, new_taboo: bool) {
+        self.wanted |= new_taboo;
+        if let Some(child) = &mut self.running
+            && matches!(child.try_wait(), Ok(None))
+        {
+            return;
+        }
+        self.running = None;
+        if !std::mem::take(&mut self.wanted) {
+            return;
+        }
+        // Its own errors go to this service's journal.
+        match Command::new(&self.app)
+            .arg("--sync-runtime-health")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => self.running = Some(child),
+            Err(error) => eprintln!(
+                "wall-in-one-service: cannot run {} to save which wallpapers failed: {error}",
+                self.app.display()
+            ),
+        }
+    }
 }
 
 extern "C" fn terminate(_: libc::c_int) {
@@ -572,6 +618,12 @@ fn run() -> Result<(), ServiceError> {
     runtime.observe_power(power.synchronize(runtime.battery_policy_enabled()));
     let mut startup_retry = initial_apply(&mut runtime, Instant::now());
     release_startup_allocator_slack();
+    // Every package installs the two programs side by side.
+    let mut failure_save = FailureSave::new(
+        env::current_exe()
+            .unwrap_or_default()
+            .with_file_name("wall-in-one"),
+    );
     let mut next_config_check = Instant::now() + Duration::from_secs(1);
     while !runtime.should_quit() && !TERMINATE.load(Ordering::Relaxed) {
         if let Err(error) = accept_ready_batch(listener, |stream| {
@@ -614,6 +666,7 @@ fn run() -> Result<(), ServiceError> {
         runtime.observe_power(power.synchronize(runtime.battery_policy_enabled()));
         runtime.tick(Local::now().naive_local(), now);
         retry_initial_apply(&mut startup_retry, &mut runtime, now)?;
+        failure_save.poll(runtime.take_new_taboo());
         thread::sleep(Duration::from_millis(25));
     }
     runtime.shutdown();
@@ -632,7 +685,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ACCEPTS_PER_ITERATION, accept_ready_batch, claim_lock_with_hook,
+        FailureSave, MAX_ACCEPTS_PER_ITERATION, accept_ready_batch, claim_lock_with_hook,
         clear_stale_socket_with_hook, serve,
     };
     use chrono::Local;
@@ -660,6 +713,50 @@ mod tests {
         ));
         fs::create_dir(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn each_new_failure_is_saved_once_and_one_save_runs_at_a_time() {
+        let root = directory("failure-save");
+        let app = root.join("wall-in-one");
+        fs::write(
+            &app,
+            "#!/bin/sh\nhere=${0%/*}\necho \"$@\" >> $here/runs\n\
+             while [ ! -e $here/finish ]; do sleep 0.01; done\n",
+        )
+        .unwrap();
+        fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
+        let runs = || fs::read_to_string(root.join("runs")).unwrap_or_default();
+        let one = "--sync-runtime-health\n";
+        let mut save = FailureSave::new(app);
+        let poll_until = |save: &mut FailureSave, done: &dyn Fn(&FailureSave) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !done(save) {
+                assert!(Instant::now() < deadline, "{:?}", runs());
+                thread::sleep(Duration::from_millis(5));
+                save.poll(false);
+            }
+        };
+
+        save.poll(false);
+        assert!(save.running.is_none());
+        save.poll(true);
+        poll_until(&mut save, &|_| runs() == one);
+        // Two more failures while the first save runs: one more save.
+        save.poll(true);
+        save.poll(true);
+        thread::sleep(Duration::from_millis(50));
+        save.poll(false);
+        assert_eq!(runs(), one);
+        fs::write(root.join("finish"), "").unwrap();
+        poll_until(&mut save, &|save| save.running.is_none());
+        assert_eq!(runs(), one.repeat(2));
+
+        // An app that isn't there is said, and the next failure tries again.
+        save.app = root.join("missing");
+        save.poll(true);
+        assert!(save.running.is_none() && !save.wanted);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -19,10 +19,10 @@
 #
 # The install is modelled as a user profile: one symlink that is flipped from
 # one package to the other (what `nix profile install`/`upgrade` does to
-# ~/.nix-profile), with the three packaged units linked into
+# ~/.nix-profile), with the packaged units linked into
 # ~/.config/systemd/user *through* that symlink. Flip, `daemon-reload`, and
-# the next start runs the other release -- while the running service and the
-# health-sync timer's next run show the mixed window a real update has.
+# the next start runs the other release -- while the running service and
+# v0.1.4's health timer show the mixed window a real update has.
 # NixOS and Home Manager activation themselves are not exercised.
 let
   inherit (pkgs) lib;

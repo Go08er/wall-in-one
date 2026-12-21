@@ -222,15 +222,6 @@ pkgs.testers.runNixOSTest {
         assert "${wallInOnePackage}/share/systemd/user/wall-in-one.service" in installed, installed
         assert "StartLimitIntervalSec=60" in installed, installed
         assert "StartLimitBurst=5" in installed, installed
-        assert "wall-in-one-health-sync.timer" in installed, installed
-        health = machine.succeed(
-            as_user("systemctl --user cat wall-in-one-health-sync.service")
-        )
-        timer = machine.succeed(
-            as_user("systemctl --user cat wall-in-one-health-sync.timer")
-        )
-        assert "${wallInOnePackage}/share/systemd/user/wall-in-one-health-sync.service" in health, health
-        assert "${wallInOnePackage}/share/systemd/user/wall-in-one-health-sync.timer" in timer, timer
 
     with subtest("a v1 runtime config is regenerated headlessly during upgrade"):
         machine.succeed(
@@ -280,7 +271,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("headless service owns a responsive socket"):
         machine.succeed(status_matches(".cycle_enabled == true"))
-        machine.succeed(as_user("systemctl --user is-active wall-in-one-health-sync.timer"))
+        machine.fail(as_user("systemctl --user is-active wall-in-one-health-sync.timer"))
         service_pid = machine.succeed(
             as_user("systemctl --user show -p MainPID --value wall-in-one.service")
         ).strip()
@@ -823,8 +814,9 @@ pkgs.testers.runNixOSTest {
         # The graphical authoring process also ingests runtime health on its
         # two-second status poll. Close it and prove all three observable
         # lifetime surfaces are gone before creating the finding, so only the
-        # package's ExecStop hook can make the later Pairings change durable.
-        # (The companion, the other health writer, is unloaded above.)
+        # service's own save, or the package's ExecStop hook, can make the later
+        # Pairings change durable. (The companion, the other health writer, is
+        # unloaded above.)
         gui_owners = machine.succeed(
             "${pkgs.psmisc}/bin/fuser ${runtimeDir}/wall-in-one.sock 2>/dev/null"
         ).split()
@@ -845,80 +837,82 @@ pkgs.testers.runNixOSTest {
             timeout=20,
         )
 
-        # Isolate ExecStop from the regular timer, then make mpvpaper exec fail
-        # synchronously when the injected clock selects that video rule: an
-        # executable that is not a program ("Exec format error"). A program
-        # that is not there at all is a missing renderer, never a failure
-        # (docs/missing-components.md). The runtime document is edited
-        # without changing its declared generation.
-        # Leave those injected bytes installed until stop: a pre-stop
-        # --write-config is an atomic rename which wakes Rust's one-second file
-        # watcher and can occupy the single runtime thread while the bounded
-        # ExecStop bridge is trying to read status. The bridge's own successful
-        # Pairings update recompiles and atomically replaces this test-only
-        # document, so the clean-before-stop/durable-after-stop boundary still
-        # proves that persistence belongs to ExecStop, not a timer or GUI poll.
-        machine.succeed(
-            as_user(
-                "systemctl --user stop wall-in-one-health-sync.timer "
-                "wall-in-one-health-sync.service"
-            )
-        )
+        # Make mpvpaper exec fail synchronously when the injected clock selects
+        # that video rule: an executable that is not a program ("Exec format
+        # error"). A program that is not there at all is a missing renderer,
+        # never a failure (docs/missing-components.md). The runtime document is
+        # edited without changing its declared generation; the save's own
+        # publication replaces this test-only document.
         machine.succeed(
             "echo 'not a program' > /tmp/broken-mpvpaper && chmod 0755 /tmp/broken-mpvpaper"
         )
-        machine.succeed(
-            "sed -i 's|^mpvpaper_program = .*|mpvpaper_program = \"/tmp/broken-mpvpaper\"|' "
-            "${home}/.local/state/wall-in-one/runtime.toml"
+        pairings_document = "${home}/.local/state/wall-in-one/pairings.json"
+        settings_file = "${home}/.config/wall-in-one/settings.toml"
+        saved = (
+            "${lib.getExe pkgs.jq} -e "
+            "'any(.pairings[]?; .identity == \"video:${mediaDir}/moving-grid.mp4\" "
+            "and .health.state? == \"borked\")' " + pairings_document
         )
-        assert "reloaded" in ctl("reload")
-        machine.succeed(
-            status_matches(
-                '.schedule.following == true and .schedule.playlist_id == "night"'
+
+        def fail_the_video() -> None:
+            machine.succeed("date -s '2031-01-06 12:00:00'")
+            machine.succeed(
+                "sed -i 's|^mpvpaper_program = .*|mpvpaper_program = \"/tmp/broken-mpvpaper\"|' "
+                "${home}/.local/state/wall-in-one/runtime.toml"
             )
-        )
-        machine.succeed("date -s '2031-01-06 13:00:00'")
+            assert "reloaded" in ctl("reload")
+            machine.wait_until_succeeds(
+                status_matches(
+                    '.schedule.following == true and .schedule.playlist_id == "night"'
+                ),
+                timeout=20,
+            )
+            machine.succeed("date -s '2031-01-06 13:00:00'")
+
+        # The service has the app save the failure at once, and goes on.
+        machine.fail(saved)
+        fail_the_video()
+        machine.wait_until_succeeds(saved, timeout=30)
         machine.wait_until_succeeds(
             status_matches(
                 'any(.taboo_entries[]?; .playlist_id == "video" '
                 'and .entry_id == "video-grid" and .source == "automatic-apply" '
-                'and .durable == false '
+                'and .durable == true '
                 'and (.reason | contains("cannot start mpvpaper")))'
             ),
             timeout=20,
         )
-        pairings_document = "${home}/.local/state/wall-in-one/pairings.json"
+        assert service_pid == machine.succeed(
+            as_user("systemctl --user show -p MainPID --value wall-in-one.service")
+        ).strip()
+
+        # Without the marker, and with settings the save can't read, the same
+        # failure stays unsaved until ExecStop.
         machine.succeed(
-            "test ! -e " + pairings_document + " || "
-            "${lib.getExe pkgs.jq} -e "
-            "'(.pairings | type == \"array\") and "
-            "all(.pairings[]?; .identity != \"video:${mediaDir}/moving-grid.mp4\" "
-            "or .health.state? != \"borked\")' " + pairings_document
-        )
-        machine.succeed(
-            "grep -Fx 'mpvpaper_program = \"/tmp/broken-mpvpaper\"' "
-            "${home}/.local/state/wall-in-one/runtime.toml"
-        )
-        machine.succeed(as_user("systemctl --user stop wall-in-one.service"))
-        machine.wait_until_succeeds(
-            "${lib.getExe pkgs.jq} -e "
-            "'any(.pairings[]?; .identity == \"video:${mediaDir}/moving-grid.mp4\" "
-            "and .health.state? == \"borked\")' " + pairings_document,
-            timeout=10,
-        )
-        machine.wait_until_succeeds(
             as_user(
-                "systemctl --user show -p ActiveState --value "
-                "wall-in-one-health-sync.timer | grep -Fx inactive"
-            ),
-            timeout=4,
+                "${lib.getExe pkgs.bash} -euc " + shlex.quote(
+                    "${lib.getExe pkgs.jq} 'del(.pairings[].health)' " + pairings_document
+                    + " > /tmp/pairings && cat /tmp/pairings > " + pairings_document
+                )
+            )
         )
+        machine.succeed(as_user("${app} --write-config"))
+        machine.succeed("chmod 000 " + settings_file)
+        fail_the_video()
+        machine.wait_until_succeeds(
+            status_matches(
+                'any(.taboo_entries[]?; .entry_id == "video-grid" and .durable == false)'
+            ),
+            timeout=30,
+        )
+        machine.sleep(3)
+        machine.fail(saved)
+        machine.succeed("chmod 644 " + settings_file)
+        machine.succeed(as_user("systemctl --user stop wall-in-one.service"))
+        machine.succeed(saved)
         machine.succeed(as_user("systemctl --user start wall-in-one.service"))
         machine.wait_until_succeeds(
             as_user("systemctl --user is-active wall-in-one.service"), timeout=30
-        )
-        machine.wait_until_succeeds(
-            as_user("systemctl --user is-active wall-in-one-health-sync.timer"), timeout=30
         )
         service_pid = machine.succeed(
             as_user("systemctl --user show -p MainPID --value wall-in-one.service")
@@ -928,16 +922,13 @@ pkgs.testers.runNixOSTest {
         machine.succeed("kill -KILL " + crashed_pid)
         machine.wait_until_succeeds(
             as_user(
-                "systemctl --user show -p ActiveState --value "
-                "wall-in-one-health-sync.timer | grep -Fx inactive"
+                "systemctl --user show -p MainPID --value wall-in-one.service "
+                "| grep -vFx -e 0 -e " + crashed_pid
             ),
-            timeout=4,
+            timeout=30,
         )
         machine.wait_until_succeeds(
             as_user("systemctl --user is-active wall-in-one.service"), timeout=30
-        )
-        machine.wait_until_succeeds(
-            as_user("systemctl --user is-active wall-in-one-health-sync.timer"), timeout=30
         )
         service_pid = machine.succeed(
             as_user("systemctl --user show -p MainPID --value wall-in-one.service")
@@ -945,31 +936,6 @@ pkgs.testers.runNixOSTest {
         assert service_pid != crashed_pid, (service_pid, crashed_pid)
         # systemd restarted it, and nothing else started a second one.
         assert single_runtime() == service_pid
-
-        machine.succeed(as_user("systemctl --user stop wall-in-one.service"))
-        machine.wait_until_succeeds(
-            as_user(
-                "systemctl --user show -p ActiveState --value "
-                "wall-in-one-health-sync.timer | grep -Fx inactive"
-            )
-        )
-        machine.succeed(as_user("systemctl --user start wall-in-one-health-sync.service"))
-        machine.succeed(
-            as_user(
-                "systemctl --user show -p Result --value "
-                "wall-in-one-health-sync.service | grep -Fx success"
-            )
-        )
-        machine.succeed(as_user("systemctl --user start wall-in-one.service"))
-        machine.wait_until_succeeds(
-            as_user("systemctl --user is-active wall-in-one.service"), timeout=30
-        )
-        machine.wait_until_succeeds(
-            as_user("systemctl --user is-active wall-in-one-health-sync.timer"), timeout=30
-        )
-        service_pid = machine.succeed(
-            as_user("systemctl --user show -p MainPID --value wall-in-one.service")
-        ).strip()
 
     with subtest("manual current-package service handover preserves authored state"):
         # This verifies the manual current-package lifecycle, not compatibility
@@ -991,24 +957,17 @@ pkgs.testers.runNixOSTest {
             ).strip()
 
         def assert_loaded_package() -> None:
-            for unit in (
-                "wall-in-one.service",
-                "wall-in-one-health-sync.service",
-                "wall-in-one-health-sync.timer",
-            ):
+            for unit in ("wall-in-one.service", "wall-in-one-health-sync.timer"):
                 fragment = unit_property(unit, "FragmentPath")
                 assert fragment, (unit, fragment)
                 resolved = machine.succeed("readlink -e " + shlex.quote(fragment)).strip()
                 assert resolved == "${wallInOnePackage}/share/systemd/user/" + unit, resolved
             start = unit_property("wall-in-one.service", "ExecStart")
             prepare = unit_property("wall-in-one.service", "ExecStartPre")
-            health = unit_property("wall-in-one-health-sync.service", "ExecStart")
             assert re.findall(r"path=([^ ;]+)", start) == [runtime_binary], start
             assert re.findall(r"path=([^ ;]+)", prepare) == ["${app}", runtime_binary], prepare
             assert "${app} --service-startup-prepare" in prepare, prepare
             assert runtime_binary + " --check-config" in prepare, prepare
-            assert re.findall(r"path=([^ ;]+)", health) == ["${app}"], health
-            assert "${app} --sync-runtime-health" in health, health
             stopping = unit_property("wall-in-one.service", "ExecStop")
             assert "${app} --sync-runtime-health-on-stop" in stopping, stopping
 
@@ -1082,13 +1041,10 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds(
             "test ! -e ${runtimeDir}/wall-in-one-runtime.sock", timeout=20
         )
-        for unit in (
-            "wall-in-one.service", "wall-in-one-health-sync.timer", "wall-in-one-health-sync.service"
-        ):
-            machine.wait_until_succeeds(
-                as_user(f"systemctl --user show --property=ActiveState --value {unit} | grep -Fx inactive"),
-                timeout=20,
-            )
+        machine.wait_until_succeeds(
+            as_user("systemctl --user show -p ActiveState --value wall-in-one.service | grep -Fx inactive"),
+            timeout=20,
+        )
         machine.fail("test -e ${runtimeDir}/wall-in-one.sock")
         before_handover = authored_snapshot()
 
@@ -1115,9 +1071,6 @@ pkgs.testers.runNixOSTest {
         assert service_pid != old_pid, (service_pid, old_pid)
         assert_running_package(service_pid)
         assert status_text(".runtime_instance") != old_instance
-        machine.wait_until_succeeds(
-            as_user("systemctl --user is-active wall-in-one-health-sync.timer"), timeout=30
-        )
         after_handover = authored_snapshot()
         assert after_handover == before_handover, (before_handover, after_handover)
         machine.fail("test -e ${runtimeDir}/wall-in-one.sock")

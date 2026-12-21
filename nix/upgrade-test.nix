@@ -133,7 +133,6 @@ pkgs.testers.runNixOSTest {
         # does not satisfy the documented no-competing-launcher precondition.
         run("systemctl --user stop noctalia.service")
         run("systemctl --user stop wall-in-one.service")
-        run("systemctl --user stop wall-in-one-health-sync.timer wall-in-one-health-sync.service")
         assert prop("MainPID") == "0"
         machine.wait_until_succeeds("test ! -e ${runtimeDir}/wall-in-one-runtime.sock", timeout=20)
 
@@ -155,8 +154,6 @@ pkgs.testers.runNixOSTest {
         assert package + "/bin/wall-in-one --service-startup-prepare" in prop("ExecStartPre")
         assert package + "/bin/wall-in-one-service --check-config" in prop("ExecStartPre")
         assert package + "/bin/wall-in-one --sync-runtime-health-on-stop" in prop("ExecStop")
-        health = run("systemctl --user show -p ExecStart --value wall-in-one-health-sync.service")
-        assert package + "/bin/wall-in-one --sync-runtime-health" in health, health
 
     def package_python(package, code):
         # Exercise the installed package's strict settings writer, not a source
@@ -335,7 +332,7 @@ pkgs.testers.runNixOSTest {
         # about Nix profile or Home Manager activation internals.
         unit_dir = home + "/.config/systemd/user"
         run("mkdir -p " + q(unit_dir))
-        for unit in ("wall-in-one.service", "wall-in-one-health-sync.service", "wall-in-one-health-sync.timer"):
+        for unit in ("wall-in-one.service", "wall-in-one-health-sync.timer"):
             run("ln -s " + q(new + "/share/systemd/user/" + unit) + " " + q(unit_dir + "/" + unit))
         run("systemctl --user daemon-reload")
         check_loaded(new)
@@ -386,7 +383,7 @@ pkgs.testers.runNixOSTest {
         before = snapshot()
         pid = check_running(new)
         unit_dir = home + "/.config/systemd/user"
-        for unit in ("wall-in-one.service", "wall-in-one-health-sync.service", "wall-in-one-health-sync.timer"):
+        for unit in ("wall-in-one.service", "wall-in-one-health-sync.timer"):
             run("ln -sfn " + q(old + "/share/systemd/user/" + unit) + " " + q(unit_dir + "/" + unit))
         run("systemctl --user daemon-reload")
         check_loaded(old)
@@ -408,7 +405,7 @@ pkgs.testers.runNixOSTest {
         refusal = package_python(new, unit_refusal_code)
         assert snapshot() == before
         assert check_running(new) == pid
-        for unit in ("wall-in-one.service", "wall-in-one-health-sync.service", "wall-in-one-health-sync.timer"):
+        for unit in ("wall-in-one.service", "wall-in-one-health-sync.timer"):
             run("ln -sfn " + q(new + "/share/systemd/user/" + unit) + " " + q(unit_dir + "/" + unit))
         run("systemctl --user daemon-reload")
         current_report = json.loads(run(new + "/bin/wall-in-one --update-status"))

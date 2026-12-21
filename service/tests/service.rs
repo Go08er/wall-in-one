@@ -5022,7 +5022,9 @@ fn automatic_cycle_retries_three_times_then_marks_and_skips_the_borked_entry() {
     );
     runtime.tick(at, due + Duration::from_secs(2));
     assert_eq!(status(&mut runtime, at)["automatic_retry"]["attempt"], 2);
+    assert!(!runtime.take_new_taboo());
     runtime.tick(at, due + Duration::from_secs(4));
+    assert!(runtime.take_new_taboo() && !runtime.take_new_taboo());
 
     let taboo = status(&mut runtime, at);
     assert_eq!(taboo["entry_id"], "still-one");

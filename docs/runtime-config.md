@@ -814,26 +814,19 @@ importing GTK: one status read, one app-owned authoring update, one atomic
 compile, and a reload only when bytes changed. Runtime absence or malformed
 status fails before an authoring read; a compiler failure preserves the prior
 runtime document. A bounded snapshot with an omitted count is never interpreted
-as permission to clear an existing marker. Rust neither spawns this command nor
-writes its result.
+as permission to clear an existing marker.
 
-The packaged `wall-in-one-health-sync.timer` runs the command 30 seconds after
-activation and then 30 seconds after the previous one-shot becomes inactive.
-That completion-based schedule prevents overlap. It has no persistent catch-up
-and is both `PartOf=` and `BindsTo=` the Rust service, so it stops on explicit
-stop, crash, and failed activation. Exit 3 (runtime disappeared) is an expected
-one-shot result; routine stdout is suppressed, but stderr stays journaled. The
-main service's final no-reload sync is bounded by GNU `timeout` to two seconds.
+The service runs that command, the `wall-in-one` in its own folder, when it
+marks an entry taboo. It never waits for it, since the command asks the service
+for its status. One runs at a time, and a failure found meanwhile gets its own
+run after it. A run that fails is not repeated: the next failure, or the stop,
+saves what is still unsaved. Its stderr goes to the service's journal. The
+unit's final no-reload sync at stop is bounded by GNU `timeout` to two seconds.
 
-On the 2026-08-24 x86_64 Nix test host, the packaged no-report path took 0.15 s
-elapsed cold (0.11 s user + 0.01 s system, 32,508 KiB peak RSS) and five warm
-runs each took 0.14 s (0.10–0.11 s user, 0.01–0.02 s system, 32,296–32,556 KiB
-peak RSS). This is a short-lived Python process, not resident daemon memory;
-at the minimum cadence its measured CPU time averages about 0.4% of one core.
-The no-report regression proves it returns before `config.load_strict()` or a
-library/session scan. The Rust RSS contract is measured separately and is not
-changed by this timer. A direct non-systemd launch has no in-repo lifetime
-manager and still requires its integration caller to invoke the bridge.
+Up to 0.4.2 a timer, `wall-in-one-health-sync.timer`, ran the command 30 seconds
+after the last run finished, some 2,500 times a day. The unit of that name in
+the package is a placeholder nothing starts: it lets systemd stop a timer still
+running from before an update.
 
 The top-level snapshot reports `playback_state` as `playing`, `paused`, or
 `stopped`; the older `paused` boolean remains for compatibility and `stopped`

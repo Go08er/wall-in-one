@@ -167,8 +167,8 @@ verifies that:
   playlist;
 - an automatic video transition which cannot start its renderer is attempted
   three times, appears first as an exact non-durable `automatic-apply` health
-  finding, and is not written to Pairings by either a GUI poll or the periodic
-  health timer;
+  finding. The service has the app save it at once, with no window open; a
+  save that can't read the settings leaves it for the stop;
 - the packaged unit's bounded, best-effort two-second `ExecStop` bridge then
   persists that finding as playback-failure metadata and recompiles the clean runtime
   document. The fixture deliberately leaves its injected renderer failure in
@@ -177,10 +177,8 @@ verifies that:
   persistence boundary. The final run logged `saved 1 new wallpaper health
   marker`, completed the stop in about 0.75 seconds and found Pairings durable
   immediately afterward;
-- the health timer becomes inactive on an explicit daemon stop and immediately
-  after `SIGKILL`, then returns with the daemon under the unit's selective
-  abnormal/runtime-failure restart policy; its oneshot treats an absent runtime
-  as a successful no-op;
+- after `SIGKILL` the daemon returns under the unit's selective
+  abnormal/runtime-failure restart policy;
 - installed executable links, loaded unit commands (including both preflights
   and the stop-time health writer), and `/proc/PID/exe` identify the current
   package. Reloading unit definitions alone leaves the running instance intact;

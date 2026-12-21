@@ -363,7 +363,7 @@ def test_a_damaged_removal_journal_still_refuses_as_invalid_state(tmp_path: Path
 
 
 def test_pairings_health_sync_refuses_a_newer_file_before_the_fault_gate(tmp_path: Path) -> None:
-    """The 30-second health sync writes Pairings too; it must not narrow it."""
+    """The health sync writes Pairings too; it must not narrow it."""
     target = tmp_path / "state" / "pairings.json"
     original = _write(
         target,

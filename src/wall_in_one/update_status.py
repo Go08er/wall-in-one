@@ -21,7 +21,7 @@ from wall_in_one.control import client
 
 BUS_NAME = "org.freedesktop.systemd1"
 MANAGER_PATH = "/org/freedesktop/systemd1"
-UNIT_NAMES = ("wall-in-one.service", "wall-in-one-health-sync.service")
+UNIT_NAMES = ("wall-in-one.service",)
 EXTRA_COMMANDS = ("ExecCondition", "ExecStartPost", "ExecStopPost", "ExecReload")
 TIMEOUT = 5.0
 
@@ -298,14 +298,6 @@ def _matches_package(unit: Unit, root: Path) -> bool:
         return False
     app = str(root / "bin/wall-in-one")
     runtime = str(root / "bin/wall-in-one-service")
-    if unit.name == UNIT_NAMES[1]:
-        expected = {
-            "ExecStartPre": (),
-            "ExecStart": (Command(app, (app, "--sync-runtime-health")),),
-            "ExecStop": (),
-            **{name: () for name in EXTRA_COMMANDS},
-        }
-        return unit.commands == expected
     commands = unit.commands
     stop = commands.get("ExecStop", ())
     return (

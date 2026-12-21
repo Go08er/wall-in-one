@@ -118,7 +118,6 @@ jobs:
             /usr/share/applications/dev.goober.WallInOne.desktop \
             /usr/share/icons/hicolor/scalable/apps/dev.goober.WallInOne.svg \
             /usr/lib/systemd/user/wall-in-one.service \
-            /usr/lib/systemd/user/wall-in-one-health-sync.service \
             /usr/lib/systemd/user/wall-in-one-health-sync.timer \
             /usr/share/licenses/wall-in-one/LICENSE; do
             test -f "$f"

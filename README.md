@@ -199,18 +199,18 @@ compilation error. Migration conflicts still require attention. See the
 [runtime contract](docs/runtime-config.md) and [migration guide](docs/migrating.md)
 for recovery details.
 
-The packaged health timer saves renderer-failure reports while the window is
-closed. It stops with the runtime and does not replay missed intervals. The
-companion supplies this handoff for direct launches outside systemd.
+When a wallpaper keeps failing, the service has the app save that at once, also
+while the window is closed, and once more when it stops.
 
 Stop playback with `wall-in-one ctl stop`, or shut down the runtime with
 `wall-in-one ctl quit`. The older `wall-in-one --service` command is a
 compatibility fallback, not the packaged service implementation.
 
-If you copy the three units manually from
+If you copy `wall-in-one.service` manually from
 `src/wall_in_one/data/systemd/`, make sure
 `wall-in-one`, `wall-in-one-service` and GNU `timeout` are on the user manager's
-`PATH`, then run `systemctl --user daemon-reload` before enabling it.
+`PATH`, with the first two in one folder, then run
+`systemctl --user daemon-reload` before enabling it.
 
 If the resolved runtime document itself is missing, invalid, or still uses an
 obsolete schema, the exact Rust preflight leaves the unit failed after one

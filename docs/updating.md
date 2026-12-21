@@ -61,12 +61,11 @@ moving a renderer later
 1. Finish downloads and pending saves, then close the app normally. A new
    package shows a restart notice if a different app version is still open.
 2. Temporarily disable the companion and other automatic launchers. Stop the
-   wallpaper service and its health helpers before backing up or changing
+   wallpaper service before backing up or changing
    packages. For the packaged systemd installation:
 
    ```sh
    systemctl --user stop wall-in-one.service
-   systemctl --user stop wall-in-one-health-sync.timer wall-in-one-health-sync.service
    ```
 
    For a directly launched runtime, including one started through the

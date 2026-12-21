@@ -1,6 +1,6 @@
 """Rebuild/rebind proven legacy automatic stills, then retire their old files.
 
-Startup only, never the recurring health-sync writer. The immutable adoption
+Startup only, never the health-sync writer. The immutable adoption
 manifest identifies originals; ordinary adoption/deletion authority stays strict.
 """
 

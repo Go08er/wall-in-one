@@ -498,9 +498,8 @@ import removes nothing there. Do not run both implementations concurrently.
 ## Companion Noctalia plugin compatibility
 
 The current application is self-contained: the GUI works without the
-companion, and the packaged `wall-in-one-health-sync.timer` persists Rust crash
-quarantines 30 seconds after activation and then 30 seconds after each prior
-one-shot finishes. When the plugin is used, it must support the runtime contract
+companion, and the wallpaper service has the app save crash quarantines when
+they happen. When the plugin is used, it must support the runtime contract
 described below. Thin companion revisions through `a5e23c9` predate parts of
 that contract:
 
@@ -508,7 +507,7 @@ that contract:
   schema 2 or expose the authoritative independent-display route fields;
 - their direct-runtime fallback never calls
   `wall-in-one --sync-runtime-health`, so a session-only crash marker is not
-  durable when the packaged timer is absent; and
+  durable with a service from before 0.4.3 and no packaged timer; and
 - they cap serialized `wall-in-one ctl` callbacks at 8 seconds. Current runtime
   actions are allowed 45 seconds because renderer handovers and bounded
   desktop helpers can run sequentially across three displays. The old timeout

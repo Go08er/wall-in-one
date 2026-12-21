@@ -798,7 +798,8 @@ class SettingsPage(Page):
             group,
             self._combo(
                 "When covered by a window",
-                "Takes effect on the next video. Try “Keep playing” if the others misbehave",
+                "Takes effect on the next video. Stop plays it from the start again, and can "
+                "take a long freeze for a window. Try “Keep playing” if the others misbehave",
                 "video_when_hidden",
                 WHEN_HIDDEN,
             ),
@@ -1228,7 +1229,7 @@ class SettingsPage(Page):
             video,
             self._switch(
                 "Mute video wallpapers",
-                "The audio track stays loaded, so this takes effect immediately",
+                "Applied to the video already playing",
                 "video_muted",
             ),
             "sound audio mute muted",

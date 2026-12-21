@@ -242,9 +242,9 @@ See [what Wall-in-One checks for you](installing.md#what-wall-in-one-checks-for-
 | `shuffle` | Visit every wallpaper once before repeating. A playlist may set its own. | `false` |
 | `dynamics_enabled` | Animate videos and Wallpaper Engine scenes. Off releases their renderers and shows paired stills. | `true` |
 | `stop_animations_on_battery` | Temporarily show paired stills on battery without changing manual playback choices. See below. | `false` |
-| `video_muted` | Mute video wallpapers. Takes effect immediately over mpv IPC; scenes have their own `scene_muted`. | `true` |
+| `video_muted` | Mute video wallpapers, which then don't use the sound output at all. Takes effect immediately over mpv IPC; scenes have their own `scene_muted`. | `true` |
 | `video_volume` | Video volume, 0-100. Kept while muted, so unmuting lands where you left it without restarting mpvpaper. | `100` |
-| `video_when_hidden` | What a video does when a window covers it: `pause`, `stop` or `play`. Takes effect on the next video. | `"pause"` |
+| `video_when_hidden` | What a video does when a window covers it: `pause`, `stop` or `play`. Takes effect on the next video. `stop` plays it from the start again once uncovered, and after a freeze of two seconds or more. | `"pause"` |
 | `video_hardware_decode` | Let mpv choose a hardware decoder. Turn off only to diagnose corruption, tearing or driver trouble. | `true` |
 | `video_interpolation` | Low-frame-rate smoothing: `off`, `oversample` or `linear`. Non-off modes use display-resample with the unambiguous active monitor refresh; mixed-rate All outputs stays unsmoothed. | `"off"` |
 | `scene_fps` | Native linux-wallpaperengine render-rate limit, 1-240 FPS. Video wallpapers keep their source rate because an mpv post-decode FPS filter does not reduce decoding work. | `30` |

@@ -195,6 +195,15 @@ def is_available() -> bool:
     return programs.find_program("mpvpaper").found
 
 
+def _sound_track(muted: bool) -> str:
+    """mpv's ``aid``. A muted video plays without its sound track.
+
+    mpv times a video by its sound, silent or not, and would wait for an
+    output that stopped, such as a Bluetooth headset gone to another device.
+    """
+    return "no" if muted else "auto"
+
+
 class Renderer:
     """Supervises at most one mpvpaper process."""
 
@@ -248,9 +257,9 @@ class Renderer:
             # bars is not a wallpaper.
             "panscan=1.0",
             "terminal=no",
-            # Keep the audio track loaded even when muted, so it can be unmuted
-            # later over IPC. `no-audio` would throw that control away.
-            "mute=yes" if self.muted else "mute=no",
+            f"aid={_sound_track(self.muted)}",
+            # `aid` decides, not a `mute` in the user's own mpv.conf.
+            "mute=no",
             # Set even while muted, so unmuting over IPC lands at the level the
             # user chose rather than at whatever mpv defaulted to.
             f"volume={max(0, min(MAX_VOLUME, self.volume))}",
@@ -441,7 +450,7 @@ class Renderer:
 
     def set_muted(self, muted: bool) -> bool:
         self.muted = muted
-        return self.set_property("mute", muted)
+        return self.set_property("aid", _sound_track(muted))
 
     def set_volume(self, volume: int) -> bool:
         """Retune the volume of the video already playing.

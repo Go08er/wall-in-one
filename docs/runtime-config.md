@@ -271,7 +271,18 @@ measurements proving an end-to-end benefit.
 
 `video_muted` and `video_volume` are live mpv properties. An audio-only reload
 updates active video children through IPC and changes later launch defaults
-without a renderer hand-over. A scene's sound is its own, `scene_muted` and
+without a renderer hand-over. Muted, a video plays without its sound track
+(`aid=no`): mpv times a video by its sound, silent or not, so an output that
+stops would freeze it. With sound on, the service asks mpv four times a second
+where the sound is, and takes the track away once it has stood still for 1.5
+seconds. That is under the two seconds without a frame after which mpvpaper
+takes a video for covered, so `video_when_hidden = "stop"` doesn't start it
+over. `video_muted` stays as it is. The track, the volume and pause are also in
+a small file beside mpv's socket which mpv includes: with `"stop"`, mpvpaper
+ends mpv while a window covers the video and later starts it from its first
+command line, and the file brings it up to date.
+
+A scene's sound is its own, `scene_muted` and
 `scene_volume` (linux-wallpaperengine's `--silent` or `--volume N`, never
 both): the engine has no live control, and a video slider must not restart a
 scene. While scenes are silent the compiler writes `scene_volume = 0`, as

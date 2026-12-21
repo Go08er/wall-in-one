@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,15 @@ pub const IPC_DEADLINE: Duration = Duration::from_secs(2);
 /// How long an exchange waits between looks at its deadline and at
 /// `IPC_ABANDONED`.
 const IPC_WAIT_SLICE: Duration = Duration::from_millis(20);
+/// How often a playing video's sound is looked at, and how long it may stand
+/// still before the video plays on without it. Together they stay under the
+/// two seconds without a frame after which mpvpaper's `--auto-stop` takes the
+/// wallpaper for covered and starts mpv over.
+const SOUND_CHECK: Duration = Duration::from_millis(250);
+const SOUND_STALL: Duration = Duration::from_millis(1500);
+/// Where a video's sound and picture are; empty while it is paused or has no
+/// sound.
+const SOUND_CLOCK: &str = "${?audio-pts:${!pause==yes:${=audio-pts} ${=time-pos}}}";
 
 /// Set by the service's SIGTERM/SIGINT handler (one atomic store, so it is
 /// async-signal-safe). An mpv IPC exchange in progress gives up at its next
@@ -596,6 +605,13 @@ pub struct Mpvpaper {
     socket_namespace: u64,
     /// When the running child was spawned.
     started: Option<Instant>,
+    muted: bool,
+    volume: u8,
+    /// The sound output stopped, so this video plays without it.
+    silenced: bool,
+    /// The last `SOUND_CLOCK`, when it was first read, and when to look again.
+    sound: Option<(String, Instant)>,
+    next_sound_check: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -619,19 +635,105 @@ impl Mpvpaper {
             pause_transport: PauseTransport::None,
             socket_namespace,
             started: None,
+            muted: true,
+            volume: 0,
+            silenced: false,
+            sound: None,
+            next_sound_check: Instant::now(),
         }
     }
 
-    fn ipc(&self, command: serde_json::Value) -> Result<(), String> {
+    /// What mpv plays with now, of what can change while it plays. A muted
+    /// video has no sound track: mpv times a video by its sound, silent or
+    /// not, and would wait for an output that stopped.
+    fn live_options(&self) -> [(&'static str, String); 3] {
+        let silent = self.muted || self.silenced;
+        let paused = self.pause_transport == PauseTransport::Ipc;
+        [
+            ("aid", if silent { "no" } else { "auto" }.into()),
+            ("volume", self.volume.to_string()),
+            ("pause", if paused { "yes" } else { "no" }.into()),
+        ]
+    }
+
+    /// Writes `live_options` to the file mpv includes. With `--auto-stop`,
+    /// mpvpaper ends mpv while the wallpaper is covered, then starts it again
+    /// from its first command line; the file is what brings it up to date.
+    fn remember(&self) -> Result<PathBuf, String> {
+        let socket = self
+            .socket
+            .as_ref()
+            .ok_or("mpvpaper IPC socket is not configured")?;
+        let (path, fresh) = (live_file(socket), socket.with_extension("new"));
+        let text = self
+            .live_options()
+            .map(|(name, value)| format!("{name}={value}\n"))
+            .concat();
+        let _ = fs::remove_file(&fresh);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&fresh)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .and_then(|()| fs::rename(&fresh, &path))
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        Ok(path)
+    }
+
+    /// Brings mpv up to date with the named `live_options`. When nothing
+    /// listens on its socket, mpvpaper has put mpv away; the next one reads
+    /// the file, which it does once more after its socket is up.
+    fn update(&self, names: &[&str]) -> Result<(), String> {
+        self.remember()?;
+        for (name, value) in self.live_options() {
+            if names.contains(&name) {
+                self.ask(json!(["set", name, value]), IPC_DEADLINE)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn ask(
+        &self,
+        command: serde_json::Value,
+        limit: Duration,
+    ) -> Result<Option<serde_json::Value>, String> {
         let Some(path) = &self.socket else {
             return Err("mpvpaper IPC socket is not configured".into());
         };
-        mpv_ipc(
-            path,
-            &command,
-            Instant::now() + IPC_DEADLINE,
-            &IPC_ABANDONED,
-        )
+        mpv_ipc(path, &command, Instant::now() + limit, &IPC_ABANDONED)
+    }
+
+    /// A sound output that stops taking sound (a Bluetooth headset busy with
+    /// another device) freezes the picture too. Once the sound has stood still
+    /// for `SOUND_STALL`, play on without it. The setting stays: the next
+    /// video, or turning the sound off and on, tries the output again.
+    fn silence_if_stalled(&mut self, now: Instant) -> bool {
+        if self.muted
+            || self.silenced
+            || self.pause_transport != PauseTransport::None
+            || now < self.next_sound_check
+        {
+            return false;
+        }
+        self.next_sound_check = now + SOUND_CHECK;
+        let Ok(clock) = self.ask(json!(["expand-text", SOUND_CLOCK]), IPC_DEADLINE / 20) else {
+            return false;
+        };
+        let clock = clock
+            .and_then(|clock| clock.as_str().map(str::to_string))
+            .filter(|clock| !clock.is_empty());
+        match (&self.sound, clock) {
+            (Some((seen, since)), Some(clock)) if *seen == clock => {
+                if now >= *since + SOUND_STALL {
+                    self.silenced = true;
+                    self.silenced = self.update(&["aid"]).is_ok();
+                }
+            }
+            (_, clock) => self.sound = clock.map(|clock| (clock, now)),
+        }
+        self.silenced
     }
 
     fn signal(&mut self, signal: i32) -> Result<(), String> {
@@ -718,7 +820,10 @@ impl Mpvpaper {
             "loop-file=inf".to_string(),
             dials::mpv_panscan(settings, own).to_string(),
             "terminal=no".to_string(),
-            format!("mute={}", if settings.video_muted { "yes" } else { "no" }),
+            // The sound track decides (`live_options`), not a `mute` in the
+            // user's own mpv.conf.
+            format!("aid={}", if settings.video_muted { "no" } else { "auto" }),
+            "mute=no".to_string(),
             format!("volume={}", settings.video_volume),
             format!(
                 "hwdec={}",
@@ -729,8 +834,17 @@ impl Mpvpaper {
                 }
             ),
         ];
-        if let Some(socket) = &socket {
+        self.muted = settings.video_muted;
+        self.volume = settings.video_volume;
+        self.silenced = false;
+        self.sound = None;
+        self.socket = socket;
+        if let Some(socket) = &self.socket {
             options.push(format!("input-ipc-server={}", socket.display()));
+            match self.remember() {
+                Ok(path) => options.push(format!("include={}", path.display())),
+                Err(error) => eprintln!("wall-in-one-service: {error}"),
+            }
         }
         options.extend(interpolation_options(
             settings.video_interpolation,
@@ -779,8 +893,6 @@ impl Mpvpaper {
             .take()
             .map(|stderr| BoundedCapture::start(stderr, MAX_DIAGNOSTIC_BYTES));
         self.child = Some(child);
-        self.socket = socket;
-        self.pause_transport = PauseTransport::None;
         self.started = Some(Instant::now());
         options.clear();
         Ok(())
@@ -822,12 +934,12 @@ impl VideoRenderer for Mpvpaper {
             if self.pause_transport != PauseTransport::None {
                 return Ok(());
             }
-            match self.ipc(json!(["set_property", "pause", true])) {
-                Ok(()) => {
-                    self.pause_transport = PauseTransport::Ipc;
-                    Ok(())
-                }
+            self.pause_transport = PauseTransport::Ipc;
+            match self.update(&["pause"]) {
+                Ok(()) => Ok(()),
                 Err(ipc_error) => {
+                    self.pause_transport = PauseTransport::None;
+                    let _ = self.remember();
                     // mpvpaper creates its IPC socket asynchronously.  A process
                     // signal is an honest pause/resume fallback during that window,
                     // and retains the documented resident-process semantics.
@@ -850,47 +962,60 @@ impl VideoRenderer for Mpvpaper {
                     // SIGCONT cannot undo mpv's own `pause` property. If IPC
                     // disappears after an IPC pause, fail instead of claiming
                     // playback resumed while frames remain frozen.
-                    self.ipc(json!(["set_property", "pause", false]))?;
                     self.pause_transport = PauseTransport::None;
-                    Ok(())
+                    self.update(&["pause"])
+                        .inspect_err(|_| self.pause_transport = PauseTransport::Ipc)
                 }
             }
         }
     }
     fn set_volume(&mut self, muted: bool, volume: u8) -> bool {
-        let volume_ok = self.ipc(json!(["set_property", "volume", volume])).is_ok();
-        let mute_ok = self.ipc(json!(["set_property", "mute", muted])).is_ok();
-        volume_ok && mute_ok
+        self.muted = muted;
+        self.volume = volume;
+        self.silenced &= !muted;
+        self.update(&["volume", "aid"]).is_ok()
     }
 }
 
-/// One request to mpv's JSON IPC socket at `path`, and its one-line reply,
-/// within `deadline` as a whole: the connect, the write and the read share
-/// it. A listener that never accepts (its backlog full), never reads or
-/// never answers ends in an ordinary IPC error at the deadline, or as soon as
-/// `abandoned` is set.
+/// One request to mpv's JSON IPC socket at `path`, and its reply's `data`:
+/// `None` when the socket is there but no mpv answers on it, because it was
+/// put away or is just ending. `deadline` is for the whole of it: the connect,
+/// the write and the read share it. A listener that never accepts (its backlog
+/// full), never reads or never answers ends in an ordinary IPC error at the
+/// deadline, or as soon as `abandoned` is set.
 pub fn mpv_ipc(
     path: &Path,
     command: &serde_json::Value,
     deadline: Instant,
     abandoned: &AtomicBool,
-) -> Result<(), String> {
-    let mut stream = connect_until(path, deadline, abandoned)
-        .map_err(|error| format!("cannot connect to mpvpaper IPC {}: {error}", path.display()))?;
-    let mut encoded = serde_json::to_vec(&json!({"command": command}))
-        .map_err(|error| format!("cannot encode mpvpaper IPC request: {error}"))?;
-    encoded.push(b'\n');
-    write_until(&mut stream, &encoded, deadline, abandoned)
-        .map_err(|error| format!("cannot write mpvpaper IPC request: {error}"))?;
-    let reply = read_line_until(&mut stream, 4097, deadline, abandoned)
-        .map_err(|error| format!("cannot read mpvpaper IPC response: {error}"))?;
+) -> Result<Option<serde_json::Value>, String> {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset};
+    let request = format!("{}\n", json!({"command": command}));
+    let exchange = connect_until(path, deadline, abandoned).and_then(|mut stream| {
+        write_until(&mut stream, request.as_bytes(), deadline, abandoned)?;
+        read_line_until(&mut stream, 4097, deadline, abandoned)
+    });
+    let reply = match exchange {
+        Ok(reply) if reply.is_empty() => return Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ConnectionRefused | ConnectionReset | BrokenPipe
+            ) =>
+        {
+            return Ok(None);
+        }
+        exchange => {
+            exchange.map_err(|error| format!("mpvpaper IPC on {}: {error}", path.display()))?
+        }
+    };
     if reply.len() > 4096 {
         return Err("mpvpaper IPC response exceeded 4 KiB".into());
     }
-    let document: serde_json::Value = serde_json::from_str(reply.trim())
+    let mut document: serde_json::Value = serde_json::from_str(reply.trim())
         .map_err(|error| format!("mpvpaper IPC returned invalid JSON: {error}"))?;
     match document.get("error").and_then(serde_json::Value::as_str) {
-        Some("success") => Ok(()),
+        Some("success") => Ok(Some(document["data"].take())),
         Some(error) => Err(format!("mpvpaper IPC refused the command: {error}")),
         None => Err("mpvpaper IPC response has no error field".into()),
     }
@@ -1166,7 +1291,13 @@ fn remove_mpv_socket_with_hook(path: &Path, before_recheck: impl FnOnce()) -> Re
     fs::remove_file(path).map_err(|error| format!("cannot remove mpv IPC socket: {error}"))
 }
 
+/// The file beside mpv's socket that mpv includes (`Mpvpaper::remember`).
+fn live_file(socket: &Path) -> PathBuf {
+    socket.with_extension("conf")
+}
+
 fn remove_mpv_socket(path: &Path) {
+    let _ = fs::remove_file(live_file(path));
     if let Err(error) = remove_mpv_socket_with_hook(path, || {}) {
         eprintln!("wall-in-one-service: {error}");
     }
@@ -1862,7 +1993,14 @@ impl WallpaperDriver for SystemDriver {
                         started,
                     ));
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if active.renderer.silence_if_stalled(Instant::now()) {
+                        eprintln!(
+                            "wall-in-one-service: the sound output stopped; \"{}\" plays on without sound",
+                            active.entry.id
+                        );
+                    }
+                }
                 Err(error) => exited_videos.push((key.clone(), error, String::new(), None, None)),
             }
         }
@@ -2428,7 +2566,7 @@ scene_clamp = ""
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
             let started = Instant::now();
-            let result = renderer.ipc(json!(["set_property", "pause", true]));
+            let result = renderer.update(&["pause"]);
             sender.send((result, started.elapsed())).unwrap();
             renderer
         });
@@ -2437,13 +2575,74 @@ scene_clamp = ""
         drop(listener);
         let (result, elapsed) = outcome.expect("mpv IPC to a stalled endpoint never returned");
         let error = result.unwrap_err();
-        assert!(error.contains("cannot connect to mpvpaper IPC"), "{error}");
+        assert!(error.contains("mpvpaper IPC on"), "{error}");
         assert!(
             elapsed >= IPC_DEADLINE && elapsed < IPC_DEADLINE + Duration::from_secs(1),
             "{elapsed:?}"
         );
         let mut renderer = worker.join().unwrap();
         renderer.stop();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Plays mpv: answers each `expand-text` with the next of `clocks` and
+    /// anything else with success, and returns those `others` requests.
+    fn fake_mpv(socket: &Path, clocks: &[&str], others: usize) -> thread::JoinHandle<Vec<String>> {
+        let listener = UnixListener::bind(socket).unwrap();
+        let mut clocks: Vec<String> = clocks.iter().rev().map(|c| c.to_string()).collect();
+        thread::spawn(move || {
+            let mut requests = Vec::new();
+            while !clocks.is_empty() || requests.len() < others {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut request)
+                    .unwrap();
+                let mut data = json!(null);
+                if request.contains("expand-text") {
+                    data = json!(clocks.pop().unwrap());
+                } else {
+                    requests.push(request.trim().to_string());
+                }
+                writeln!(stream, "{}", json!({"data": data, "error": "success"})).unwrap();
+            }
+            requests
+        })
+    }
+
+    #[test]
+    fn a_video_plays_on_without_a_sound_output_that_stopped() {
+        let (root, socket) = scratch_socket("mpv-sound");
+        let mut renderer = Mpvpaper::new();
+        renderer.socket = Some(socket.clone());
+        renderer.muted = false;
+        let start = renderer.next_sound_check;
+        let after = |millis| start + Duration::from_millis(millis);
+        // Playing, paused, playing, then stopped for good.
+        let mut clocks = vec!["0.5 0.6", "", "0.7 0.8"];
+        clocks.extend(["0.9 1.0"; 7]);
+        let mpv = fake_mpv(&socket, &clocks, 1);
+        let silenced: Vec<bool> = (0..10)
+            .map(|look| renderer.silence_if_stalled(after(look * 250)))
+            .collect();
+        assert_eq!(silenced.iter().position(|silenced| *silenced), Some(9));
+        assert_eq!(mpv.join().unwrap(), [r#"{"command":["set","aid","no"]}"#]);
+        let kept = || fs::read_to_string(live_file(&socket)).unwrap();
+        assert_eq!(kept(), "aid=no\nvolume=0\npause=no\n");
+
+        // Another volume leaves the sound off. Off and on tries it again. No
+        // mpv listens now, as while the wallpaper is covered: the next one
+        // reads the file.
+        assert!(renderer.set_volume(false, 40));
+        assert_eq!(kept(), "aid=no\nvolume=40\npause=no\n");
+        assert!(renderer.set_volume(true, 40) && renderer.set_volume(false, 40));
+        assert_eq!(kept(), "aid=auto\nvolume=40\npause=no\n");
+        renderer.set_paused(true).unwrap();
+        assert_eq!(kept(), "aid=auto\nvolume=40\npause=yes\n");
+        assert!(!renderer.silence_if_stalled(after(60_000)));
+
+        renderer.stop();
+        assert!(!live_file(&socket).exists());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2466,7 +2665,7 @@ scene_clamp = ""
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut request)
                 .unwrap();
-            assert!(request.contains("set_property"));
+            assert!(request.contains(r#"["set","pause","yes"]"#), "{request}");
             stream.write_all(b"{\"error\":\"success\"}\n").unwrap();
         });
 
@@ -2485,7 +2684,7 @@ scene_clamp = ""
         responder.join().unwrap();
         fs::remove_file(&socket).unwrap();
         let error = renderer.set_paused(false).unwrap_err();
-        assert!(error.contains("cannot connect to mpvpaper IPC"), "{error}");
+        assert!(error.contains("mpvpaper IPC on"), "{error}");
         assert_eq!(renderer.pause_transport, PauseTransport::Ipc);
 
         renderer.stop();

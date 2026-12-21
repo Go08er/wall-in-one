@@ -1497,7 +1497,9 @@ fn a_videos_dials_reach_mpvpaper_each_as_one_option() {
     assert!(!words.iter().any(|word| word == "--auto-mode"));
     let options = &words[words.iter().position(|w| w == "-o").unwrap() + 1];
     assert!(
-        options.starts_with("loop-file=inf panscan=1.0 terminal=no mute=yes volume=50 hwdec=auto"),
+        options.starts_with(
+            "loop-file=inf panscan=1.0 terminal=no aid=no mute=no volume=50 hwdec=auto"
+        ),
         "{options}"
     );
     for option in options.split(' ') {

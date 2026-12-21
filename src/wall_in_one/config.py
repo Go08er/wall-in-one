@@ -308,8 +308,7 @@ class Settings:
     stop_animations_on_battery: bool = False
 
     #: A wallpaper that makes noise is a surprise, so silence is the default.
-    #: The audio track is still loaded rather than disabled, which is what lets
-    #: this be undone live instead of only at the next video.
+    #: A muted video plays without its sound track; mpv loads it again live.
     video_muted: bool = True
 
     #: 0 to `renderer.MAX_VOLUME`. Kept while muted, so unmuting lands at the

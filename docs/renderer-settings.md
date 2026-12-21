@@ -15,7 +15,7 @@ flake's nixpkgs pins. Paths below are relative to each tree.
 
 | Setting (`settings.toml`) | Reaches | How |
 |---|---|---|
-| `video_muted`, `video_volume` | mpv `mute=`, `volume=` | `-o`, and live over mpv IPC |
+| `video_muted`, `video_volume` | mpv `aid=no\|auto`, `volume=` | `-o`, and live over mpv IPC |
 | `video_hardware_decode` | mpv `hwdec=auto\|no` | `-o` |
 | `video_interpolation` | mpv `video-sync`, `interpolation`, `display-fps-override`, `tscale` | `-o`, all four or none |
 | `video_when_hidden` | mpvpaper `--auto-pause` / `--auto-stop` / neither | argv |

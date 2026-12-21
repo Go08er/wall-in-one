@@ -632,11 +632,12 @@ def test_ipc_is_absent_until_something_is_playing() -> None:
     assert instance.command("get_property", "pause") is None
 
 
-def test_mpv_options_keep_audio_loaded_when_muted() -> None:
-    """`mute=yes` leaves the track available to unmute later; `no-audio` would not."""
-    options = renderer.Renderer(muted=True)._mpv_options(None)
-    assert "mute=yes" in options
-    assert "no-audio" not in options
+@pytest.mark.parametrize(("muted", "track"), ((True, "no"), (False, "auto")))
+def test_a_muted_video_plays_without_its_sound_track(muted: bool, track: str) -> None:
+    """mpv would wait for a sound output that stopped, muted or not."""
+    options = renderer.Renderer(muted=muted)._mpv_options(None).split()
+    assert f"aid={track}" in options
+    assert "mute=no" in options
     assert "loop-file=inf" in options
 
 
@@ -675,7 +676,7 @@ def test_the_volume_reaches_mpv_even_while_muted() -> None:
     """Unmuting later must land at the chosen level, not at mpv's default."""
     options = renderer.Renderer(muted=True, volume=40)._mpv_options(None)
     assert "volume=40" in options
-    assert "mute=yes" in options
+    assert "aid=no" in options
 
 
 @pytest.mark.parametrize(
@@ -748,7 +749,7 @@ def test_applying_audio_sets_the_volume_before_unmuting() -> None:
             return True
 
     Recording().apply_audio(muted=False, volume=55)
-    assert order == [("volume", 55), ("mute", False)]
+    assert order == [("volume", 55), ("aid", "auto")]
 
 
 # -- which output ---------------------------------------------------------

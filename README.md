@@ -406,9 +406,12 @@ the start. The interface reports when power information is unavailable. See
 [`docs/settings.md`](docs/settings.md#battery-animation-control) for details.
 
 **Audio** is muted by default, because a wallpaper that makes noise is a
-surprise. The track stays loaded rather than being disabled, which is what lets
-mute and the volume setting take effect on the video already playing instead of
-only on the next one -- they go over mpv's IPC, so the wallpaper does not blink.
+surprise. Mute and the volume setting take effect on the video already playing
+instead of only on the next one -- they go over mpv's IPC, so the wallpaper does
+not blink. A muted video doesn't use the sound output at all. With sound on, a
+video whose output stops (Bluetooth headphones that switch to your phone, say)
+stands still for a second or two, then plays on without sound. The next video
+tries the output again, and so does turning the sound off and on.
 Wallpaper Engine scenes have their own sound setting, silent by default. Their
 engine accepts audio only at launch, so a scene's sound is apart from this
 live video slider, and changing it restarts the scene.
@@ -450,9 +453,11 @@ tearing, or driver-specific artifacts—not as a general performance tweak.
 
 **When covered by a window** chooses between pausing, stopping and carrying on.
 This one is an mpvpaper launch flag rather than an mpv property, so it cannot be
-retuned live and applies to the next video. mpvpaper warns that its automatic
-options "might not work as intended", which is why "Keep playing" stays
-reachable.
+retuned live and applies to the next video. Stop frees the video's memory and
+plays it from the start again once it's uncovered. mpvpaper takes any video
+that shows no new frame for two seconds as covered, so with Stop a long freeze
+starts the video over too. It warns that its automatic options "might not work
+as intended", which is why "Keep playing" stays reachable.
 
 **Displays** defaults to one mirrored wallpaper, cursor and schedule everywhere.
 Independent mode gives every live connector its own assignment, schedule

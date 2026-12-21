@@ -465,7 +465,7 @@ class PreferencesPage(Adw.PreferencesPage):
         self._muted = plain(
             Adw.SwitchRow,
             title="Mute video wallpapers",
-            subtitle="The audio track stays loaded, so this takes effect immediately",
+            subtitle="Applied to the video already playing",
         )
         self._muted.connect("notify::active", self._on_changed)
         group.add(self._muted)
@@ -539,7 +539,8 @@ class PreferencesPage(Adw.PreferencesPage):
         self._when_hidden = plain(
             Adw.ComboRow,
             title="When covered by a window",
-            subtitle="Takes effect on the next video. Try 'Keep playing' if the others misbehave",
+            subtitle="Takes effect on the next video. Stop plays it from the start again, "
+            "and can take a long freeze for a window. Try 'Keep playing' if the others misbehave",
             model=Gtk.StringList.new(
                 [_WHEN_HIDDEN_LABELS[choice] for choice in renderer.WHEN_HIDDEN_CHOICES]
             ),

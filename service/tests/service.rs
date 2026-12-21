@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Timelike};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -98,13 +98,16 @@ fn scene_home() -> PathBuf {
 }
 
 /// The service binary, unable to reach a desktop's compositor: a test that
-/// wants one gives it `WAYLAND_DISPLAY` itself. Its home is `scene_home`.
+/// wants one gives it `WAYLAND_DISPLAY` itself. Its home is `scene_home`, and
+/// its time zone one where it is now midday, outside `config`'s night rule.
 fn service_command() -> Command {
+    let hours_past_noon = i64::from(chrono::Utc::now().hour()) - 12;
     let mut command = Command::new(env!("CARGO_BIN_EXE_wall-in-one-service"));
     command
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("WAYLAND_SOCKET")
-        .env("HOME", scene_home());
+        .env("HOME", scene_home())
+        .env("TZ", format!("NOON{hours_past_noon:+}"));
     command
 }
 

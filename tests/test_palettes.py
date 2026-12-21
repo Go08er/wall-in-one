@@ -729,3 +729,53 @@ def test_a_failed_link_names_the_temporary_file_never_its_descriptor(
     assert "/proc/" not in said, said
     assert file_io.DESCRIPTOR_STAND_IN not in said, said
     assert "'a temporary file' -> " in said, said
+
+
+# -- format 2, which Noctalia 5.8 writes ---------------------------------
+
+
+def _format_2() -> dict[str, Any]:
+    """`_document` as Noctalia 5.8 spells it: other names, a version, and no shadow."""
+    variant = {
+        palettes._FORMAT_2_KEYS[key]: value
+        for key, value in _VARIANT.items()
+        if key in palettes._FORMAT_2_KEYS
+    }
+    variant["terminal"] = {
+        palettes._FORMAT_2_TERMINAL_KEYS.get(key, key): value
+        for key, value in _VARIANT["terminal"].items()
+    }
+    return {"version": 2, "base": "Osaka jade", "dark": variant, "light": dict(variant)}
+
+
+def test_a_format_2_palette_reads_like_the_same_palette_in_format_1(tmp_path: Path) -> None:
+    black = {"mShadow": "#000000"}
+    same = {"base": "Osaka jade", "dark": _VARIANT | black, "light": _VARIANT | black}
+
+    assert palettes.read_document(_write(tmp_path / "New.json", _format_2())) == same
+    assert palettes.parse_document(json.dumps(_format_2())) == palettes.parse_document(
+        json.dumps(same)
+    )
+
+
+def test_a_format_2_palette_can_be_edited_and_copied(directories: tuple[Path, Path]) -> None:
+    custom, community = directories
+    source = _write(community / "Osaka%20jade.json", _format_2())
+    entry = palettes.load_entry(source, Origin.COMMUNITY)
+
+    copy = palettes.duplicate(
+        entry, "Mine", overrides={"dark": {"mSurfaceVariant": "#ff0000"}}, directory=custom
+    )
+
+    written = json.loads((custom / "Mine.json").read_text(encoding="utf-8"))
+    assert "version" not in written, "a file without a version is format 1, for every Noctalia 5"
+    assert written["dark"]["mSurfaceVariant"] == "#ff0000"
+    assert not set(written["dark"]) & {"surface_container", "surface"}
+    assert copy.colours is not None
+    assert copy.colours.dark.colours["surface_container"].hex == "#ff0000"
+
+
+def test_a_newer_palette_format_is_refused(tmp_path: Path) -> None:
+    path = _write(tmp_path / "Newer.json", _format_2() | {"version": 3})
+    with pytest.raises(PaletteError, match="format 3"):
+        palettes.read_document(path)

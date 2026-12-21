@@ -25,6 +25,10 @@ guessed, because a wrong `surface_container` looks like a bug and `Palette.get`
 already degrades through them. The true 72 arrive by the ordinary route the
 moment the palette is actually applied -- Noctalia renders our template.
 
+Noctalia 5.8 writes the same colours under newer names, as `"version": 2`. Such
+a file is read into the older names (`_in_format_1`), which every Noctalia 5
+reads, so the rest of the app knows one format and writes that one.
+
 Bounded like `library.scan`: a ceiling on entries and on file size, and
 anything unreadable or malformed is reported in `Discovery.skipped` rather than
 raised. A directory that does not exist is simply an empty source.
@@ -205,6 +209,31 @@ _TERMINAL_SCALARS: Final[Mapping[str, str]] = {
 
 _TERMINAL_GROUPS: Final[tuple[str, ...]] = ("normal", "bright")
 
+#: Format 2's name for each key of format 1. It has no shadow: Noctalia draws
+#: that black in every palette since.
+_FORMAT_2_KEYS: Final[Mapping[str, str]] = {
+    "mPrimary": "primary",
+    "mOnPrimary": "on_primary",
+    "mSecondary": "secondary",
+    "mOnSecondary": "on_secondary",
+    "mTertiary": "tertiary",
+    "mOnTertiary": "on_tertiary",
+    "mError": "error",
+    "mOnError": "on_error",
+    "mSurface": "surface",
+    "mOnSurface": "on_surface",
+    "mSurfaceVariant": "surface_container",
+    "mOnSurfaceVariant": "on_surface_variant",
+    "mOutline": "outline_variant",
+    "mHover": "hover",
+    "mOnHover": "on_hover",
+}
+_FORMAT_2_TERMINAL_KEYS: Final[Mapping[str, str]] = {
+    "cursorText": "cursor_text",
+    "selectionFg": "selection_fg",
+    "selectionBg": "selection_bg",
+}
+
 #: What the editor offers, in the order it shows them. The whole core set of
 #: the file format -- fourteen well-understood keys beats a partial pass at
 #: seventy-two derived ones.
@@ -287,6 +316,30 @@ def variant_from_mapping(mode: Mode, raw: Mapping[str, object]) -> Palette:
     return Palette(mode=mode, colours=colours)
 
 
+def _renamed(raw: Mapping[str, object], names: Mapping[str, str]) -> dict[str, object]:
+    older = {new: old for old, new in names.items()}
+    return {older.get(key, key): value for key, value in raw.items()}
+
+
+def _in_format_1(document: dict[str, object]) -> dict[str, object]:
+    """``document`` under format 1's names, whichever format it came in."""
+    version = document.get("version", 1)
+    if version == 1:
+        return document
+    if version != 2:
+        raise PaletteError(f"palette format {version} is not one this app knows")
+    result = {key: value for key, value in document.items() if key != "version"}
+    for mode in ("dark", "light"):
+        raw = result.get(mode)
+        if isinstance(raw, dict):
+            variant = _renamed(raw, _FORMAT_2_KEYS) | {"mShadow": "#000000"}
+            terminal = variant.get("terminal")
+            if isinstance(terminal, dict):
+                variant["terminal"] = _renamed(terminal, _FORMAT_2_TERMINAL_KEYS)
+            result[mode] = variant
+    return result
+
+
 def pair_from_mapping(decoded: Mapping[str, object]) -> PalettePair:
     """Build both variants from an already-decoded palette document."""
     variants: dict[str, Palette] = {}
@@ -306,11 +359,11 @@ def parse_document(document: str | bytes) -> PalettePair:
         raise PaletteError(f"palette is not valid JSON: {error}") from error
     if not isinstance(decoded, dict):
         raise PaletteError("palette document must be an object")
-    return pair_from_mapping(decoded)
+    return pair_from_mapping(_in_format_1(decoded))
 
 
 def read_document(path: Path) -> dict[str, object]:
-    """Read a palette file as raw JSON, size-checked.
+    """Read a palette file as raw JSON in format 1, size-checked.
 
     Kept alongside the parsed form because an edit has to preserve the keys we
     do not model -- the terminal block, and `mHover` on older files.
@@ -327,7 +380,7 @@ def read_document(path: Path) -> dict[str, object]:
         raise PaletteError(f"palette {path} is not valid JSON: {error}") from error
     if not isinstance(decoded, dict):
         raise PaletteError(f"palette {path} is not an object")
-    return decoded
+    return _in_format_1(decoded)
 
 
 # -- entries -------------------------------------------------------------

@@ -285,7 +285,7 @@ colours.
 | `video_brightness`, `video_contrast`, `video_saturation`, `video_gamma` | mpv's equalizer, -100..100. | `0` | yes |
 | `video_rotate` | `0`, `90`, `180` or `270` degrees. | `0` | yes |
 | `video_deband` | Smooth banding in gradients, at some GPU cost. | `false` | yes |
-| `video_scale` | mpv's scaling filter for a video smaller than the screen: empty ("Fast (least power)": mpv's `profile=fast`, unless you have your own `mpv.conf`), `bilinear`, `spline36`, `lanczos`, `ewa_lanczos`, `mitchell`. | `""` | no |
+| `video_scale` | How a video is resized for the screen (mpv's scaling filter): empty ("Fast (least power)": mpv's `profile=fast`, unless you have your own `mpv.conf`), `bilinear`, `spline36`, `lanczos`, `ewa_lanczos`, `mitchell`. | `""` | no |
 | `video_hidden_trigger` | When `video_when_hidden` pauses or stops: only when hidden (empty), also behind a fullscreen window (`full`), or a fullscreen or maximized one (`max`); mpvpaper's `--auto-mode`. On niri, only `full` and `max` work: niri keeps asking a covered wallpaper for pictures, so mpvpaper never sees it as hidden. Greyed out while videos keep playing. | `""` | no |
 | `scene_muted`, `scene_volume` | A scene's sound: silent, or at this volume (0-100). | `true`, `50` | yes |
 | `scene_audio_processing` | Let the engine record what the computer plays so a scene can move to it. | `true` | yes |

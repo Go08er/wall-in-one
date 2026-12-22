@@ -7,25 +7,21 @@ only where there is no room.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import gi
 
 gi.require_version("Adw", "1")
 gi.require_version("Gtk", "4.0")
 
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, GObject, Gtk, Pango
 
 from wall_in_one.ui.plain_text import plain
 
 
 def choice_row(title: str, subtitle: str = "", model: Gtk.StringList | None = None) -> Adw.ComboRow:
     """An `Adw.ComboRow` over a `Gtk.StringList`."""
-    row = plain(
-        Adw.ComboRow,
-        title=title,
-        subtitle=subtitle,
-        # A label of ours says what is chosen: the row's own can't wrap.
-        factory=Gtk.SignalListItemFactory(),
-    )
+    row = plain(Adw.ComboRow, title=title, subtitle=subtitle)
     row.set_list_factory(_in_list(row))
     chosen = _label(1.0)
     chosen.set_justify(Gtk.Justification.RIGHT)
@@ -33,6 +29,9 @@ def choice_row(title: str, subtitle: str = "", model: Gtk.StringList | None = No
     end = chosen.get_parent()
     assert isinstance(end, Gtk.Box)
     end.reorder_child_after(chosen, None)
+    # It stands in for the row's own, which can't wrap.
+    if isinstance(own := chosen.get_next_sibling(), Gtk.ListView):
+        own.set_visible(False)
 
     def say(row: Adw.ComboRow, _param: object) -> None:
         item = row.get_selected_item()
@@ -53,9 +52,15 @@ def _label(align: float) -> Gtk.Label:
     )
 
 
+def _weakly[Kind: GObject.Object](thing: Kind) -> Callable[[], Kind | None]:
+    """``thing`` for as long as somebody else keeps it."""
+    # PyGObject's stubs are wrong about it.
+    return thing.weak_ref()  # type: ignore[call-arg, return-value]
+
+
 def _in_list(row: Adw.ComboRow) -> Gtk.SignalListItemFactory:
     """The open list: each text, and a check mark after the chosen one."""
-    row_of = row.weak_ref()
+    row_of = _weakly(row)
     handlers: dict[Gtk.ListItem, int] = {}
 
     def mark(item: Gtk.ListItem) -> None:
@@ -68,7 +73,9 @@ def _in_list(row: Adw.ComboRow) -> Gtk.SignalListItemFactory:
         text.set_hexpand(True)
         line = Gtk.Box(spacing=12)
         line.append(text)
-        line.append(Gtk.Image(icon_name="object-select-symbolic"))
+        # The list says which one is chosen: without this, "image" is read after each.
+        nothing_to_read = Gtk.AccessibleRole.PRESENTATION
+        line.append(Gtk.Image(icon_name="object-select-symbolic", accessible_role=nothing_to_read))
         item.set_child(line)
         if (row := row_of()) is not None:
             # An item stays in the list while another one is chosen.

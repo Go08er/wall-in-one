@@ -60,14 +60,37 @@ def test_a_choice_is_whole_in_the_row_and_in_its_list(width: int) -> None:
         listed = {label.get_text(): label for label in _labels(row)}
         for text in TEXTS:
             assert not listed[text].get_layout().is_ellipsized()
-        marks = {
-            text: label.get_next_sibling().get_opacity()
-            for text, label in listed.items()
-            if text in TEXTS and isinstance(label.get_next_sibling(), Gtk.Image)
-        }
-        assert marks == {TEXTS[0]: 0.0, TEXTS[1]: 0.0, TEXTS[2]: 1.0}
+        for text in TEXTS:
+            check = listed[text].get_next_sibling()
+            assert isinstance(check, Gtk.Image)
+            assert check.get_opacity() == (text == TEXTS[2])
+            # Nothing for a screen reader to say: the list tells what is chosen.
+            assert check.get_accessible_role() == Gtk.AccessibleRole.PRESENTATION
         row.set_model(Gtk.StringList.new(["One more", "And another"]))
         _settle()
         assert "One more" in {label.get_text() for label in _labels(row)}
+    finally:
+        window.destroy()
+
+
+def test_a_choice_ends_where_it_does_in_a_row_of_libadwaitas_own() -> None:
+    rows = [
+        choice_row("Ours", model=Gtk.StringList.new(["Short", "Other"])),
+        Adw.ComboRow(title="Its own", model=Gtk.StringList.new(["Short", "Other"])),
+    ]
+    group = Adw.PreferencesGroup()
+    for row in rows:
+        group.add(row)
+    window = Gtk.Window(child=group, default_width=640, default_height=480)
+    window.present()
+    try:
+        _settle()
+        ends = []
+        for row in rows:
+            label = next(label for label in _labels(row) if label.get_text() == "Short")
+            _known, bounds = label.compute_bounds(row)
+            ends.append(bounds.get_x() + bounds.get_width())
+        # Theirs keeps 2 pixels around it; another gap in the row is 6 more.
+        assert abs(ends[0] - ends[1]) <= 2
     finally:
         window.destroy()

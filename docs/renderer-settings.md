@@ -30,9 +30,9 @@ Fixed, not settings:
 - mpv `profile=fast`, `hdr-compute-peak=auto`, `dither=fruit`, first, so every
   option after them wins. `profile=fast` alone makes HDR videos pale and drops
   dithering; the other two bring both back. Left out when a scaling filter is
-  chosen or an own `mpv.conf` exists (in `$MPV_HOME`, else
-  `$XDG_CONFIG_HOME/mpv` or `~/.config/mpv`, or mpv's old `~/.mpv` when
-  only that one exists): both say how to draw already.
+  chosen or an own `mpv.conf` exists: in `$MPV_HOME` alone if that is set,
+  otherwise in any of `$XDG_CONFIG_HOME/mpv` (or `~/.config/mpv`), `~/.mpv`
+  and `/etc/mpv`. Both say how to draw already.
 - `CUDA_DISABLE_PERF_BOOST=1` in mpvpaper's environment only, so NVIDIA's
   driver doesn't hold the card at its top clocks while a video plays or is
   paused. Other drivers ignore it.

@@ -104,7 +104,7 @@ _FIT: Final = (
 )
 _ROTATIONS: Final = ((0, "None"), (90, "90°"), (180, "180°"), (270, "270°"))
 _SCALE: Final = (
-    ("", "mpv's default"),
+    ("", "Fast (least power)"),
     ("bilinear", "Bilinear"),
     ("spline36", "Spline36"),
     ("lanczos", "Lanczos"),
@@ -178,7 +178,7 @@ DIALS: Final[tuple[Dial, ...]] = (
         "choice",
         "Scaling filter",
         "",
-        "How mpv enlarges a video smaller than the screen",
+        "How a video is resized for the screen. The others look finer and use more power",
         choices=_SCALE,
         setting="video_scale",
         per_wallpaper=False,

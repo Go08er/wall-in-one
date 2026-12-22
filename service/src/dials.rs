@@ -9,6 +9,7 @@
 
 use crate::config::{RendererSettings, SceneClamp, SceneScaling, VideoWhenHidden};
 use serde::Deserialize;
+use std::path::{Path, PathBuf};
 
 pub const MIN_VIDEO_SPEED: f64 = 0.25;
 pub const MAX_VIDEO_SPEED: f64 = 4.0;
@@ -229,6 +230,36 @@ pub fn renderer_needs_schema_seven(settings: &RendererSettings) -> bool {
         || !settings.scene_parallax
 }
 
+/// Where mpv looks for a person's own `mpv.conf`.
+pub fn mpv_folder() -> Option<PathBuf> {
+    let folder = |name| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    folder("MPV_HOME").or_else(|| {
+        let config = folder("XDG_CONFIG_HOME").or_else(|| Some(folder("HOME")?.join(".config")))?;
+        Some(config.join("mpv"))
+    })
+}
+
+/// mpv's options for drawing a video with little work for the graphics card.
+/// A chosen scaling filter or a person's own `mpv.conf` (in `mpv_folder`)
+/// says how to draw already, and these would win over the latter: none then.
+/// `profile=fast` alone makes HDR videos pale and leaves dithering out; the
+/// other two bring both back.
+pub fn fast_drawing(
+    settings: &RendererSettings,
+    mpv_folder: Option<&Path>,
+) -> &'static [&'static str] {
+    if settings.video_scale != VideoScale::Default
+        || mpv_folder.is_some_and(|folder| folder.join("mpv.conf").exists())
+    {
+        return &[];
+    }
+    &["profile=fast", "hdr-compute-peak=auto", "dither=fruit"]
+}
+
 /// mpv's `panscan` for a fit, and whether `keepaspect=no` goes with it.
 fn fit_options(fit: VideoFit) -> (&'static str, bool) {
     match fit {
@@ -416,6 +447,23 @@ scene_clamp = ""
             scene_flags(&settings, scene_dials(&settings, None)),
             ["--silent"]
         );
+    }
+
+    #[test]
+    fn a_video_is_drawn_fast_unless_somebody_chose_how() {
+        let folder = std::env::temp_dir().join(format!("wall-in-one-mpv-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let mut settings = defaults();
+        let fast = ["profile=fast", "hdr-compute-peak=auto", "dither=fruit"];
+        assert_eq!(fast_drawing(&settings, None), fast);
+        assert_eq!(fast_drawing(&settings, Some(&folder)), fast);
+        assert!(fast.iter().all(|option| single_line(option)));
+        settings.video_scale = VideoScale::Lanczos;
+        assert!(fast_drawing(&settings, None).is_empty());
+        settings.video_scale = VideoScale::Default;
+        std::fs::write(folder.join("mpv.conf"), "").unwrap();
+        assert!(fast_drawing(&settings, Some(&folder)).is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

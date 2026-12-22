@@ -1057,7 +1057,13 @@ impl Mpvpaper {
         let socket =
             (socket.as_os_str().as_bytes().len() <= MAX_SOCKET_PATH_BYTES).then_some(socket);
         let own = entry.video.as_ref();
-        let mut options = vec![
+        // First, so everything after it wins.
+        let mut options: Vec<String> =
+            dials::fast_drawing(settings, dials::mpv_folder().as_deref())
+                .iter()
+                .map(|option| option.to_string())
+                .collect();
+        options.extend([
             "loop-file=inf".to_string(),
             dials::mpv_panscan(settings, own).to_string(),
             "terminal=no".to_string(),
@@ -1074,7 +1080,7 @@ impl Mpvpaper {
                     "no"
                 }
             ),
-        ];
+        ]);
         self.muted = settings.video_muted;
         self.volume = settings.video_volume;
         self.silenced = false;
@@ -1096,6 +1102,10 @@ impl Mpvpaper {
         // nobody adjusted runs with exactly the options it always had.
         options.extend(dials::mpv_options(settings, own));
         let mut command = Command::new(&settings.mpvpaper_program);
+        // NVIDIA's driver holds the card at its top clocks for as long as a
+        // program uses CUDA, which decoding does, even while paused. This is
+        // its own switch against that; other drivers don't know it.
+        command.env("CUDA_DISABLE_PERF_BOOST", "1");
         command.arg("--layer").arg(&settings.layer);
         match settings.video_when_hidden {
             VideoWhenHidden::Pause => {

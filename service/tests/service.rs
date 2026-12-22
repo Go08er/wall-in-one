@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use support::compositor::{FakeCompositor, FakeHead, FakeOutput, Layout, WedgedCompositor};
 use wall_in_one_service::config::{Config, Overrides, RendererSettings};
+use wall_in_one_service::dials;
 use wall_in_one_service::outputs::{Output, OutputSource};
 use wall_in_one_service::protocol::{MAX_RESPONSE_BYTES, Response, escaped_len, write_response};
 use wall_in_one_service::renderer::{
@@ -831,7 +832,7 @@ fn argument_recorder(root: &Path, name: &str) -> (PathBuf, PathBuf) {
         &program,
         format!(
             "#!/bin/sh\nfor argument in \"$@\"; do printf '%s\\n' \"$argument\"; done >> {:?}\n\
-             printf '\\n' >> {:?}\nsleep 30\n",
+             echo \"$CUDA_DISABLE_PERF_BOOST\" >> {:?}\nsleep 30\n",
             arguments,
             launches_marked(&arguments),
         ),
@@ -841,7 +842,8 @@ fn argument_recorder(root: &Path, name: &str) -> (PathBuf, PathBuf) {
     (program, arguments)
 }
 
-/// Where `argument_recorder` marks each launch it has recorded whole: a line each.
+/// Where `argument_recorder` marks each launch it has recorded whole: a line each, with what
+/// `CUDA_DISABLE_PERF_BOOST` was.
 fn launches_marked(arguments: &Path) -> PathBuf {
     arguments.with_extension("launched")
 }
@@ -1462,10 +1464,15 @@ fn a_videos_dials_reach_mpvpaper_each_as_one_option() {
     assert_eq!(words[separator + 1], "DP-1");
     assert_eq!(words[separator + 2], "/tmp/two.mp4");
     assert_eq!(words.len(), separator + 3);
+    assert_eq!(
+        fs::read_to_string(launches_marked(&arguments)).unwrap(),
+        "1\n"
+    );
     let options = &words[position("-o").expect("-o") + 1];
     let options: Vec<&str> = options.split(' ').collect();
+    // A chosen scaling filter says how to draw.
+    assert_eq!(options[0], "loop-file=inf");
     for expected in [
-        "loop-file=inf",
         "panscan=0.0",
         "keepaspect=no",
         "speed=0.50",
@@ -1487,7 +1494,7 @@ fn a_videos_dials_reach_mpvpaper_each_as_one_option() {
     );
     driver.stop();
 
-    // A video with no dials of its own, under default dials, gets today's options.
+    // A video with no dials of its own, under default dials, is drawn with little work.
     fs::remove_file(&arguments).unwrap();
     let plain: Config = toml::from_str(&config(&noctalia, &mpvpaper, false)).unwrap();
     let video = plain.playlists[0].entries[1].clone();
@@ -1499,12 +1506,12 @@ fn a_videos_dials_reach_mpvpaper_each_as_one_option() {
         .collect();
     assert!(!words.iter().any(|word| word == "--auto-mode"));
     let options = &words[words.iter().position(|w| w == "-o").unwrap() + 1];
-    assert!(
-        options.starts_with(
-            "loop-file=inf panscan=1.0 terminal=no aid=no mute=no volume=50 hwdec=auto"
-        ),
-        "{options}"
-    );
+    let drawing = dials::fast_drawing(&plain.renderer, dials::mpv_folder().as_deref());
+    let first = [
+        drawing,
+        &["loop-file=inf panscan=1.0 terminal=no aid=no mute=no volume=50 hwdec=auto"],
+    ];
+    assert!(options.starts_with(&first.concat().join(" ")), "{options}");
     for option in options.split(' ') {
         assert!(
             ![

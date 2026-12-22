@@ -244,7 +244,7 @@ See [what Wall-in-One checks for you](installing.md#what-wall-in-one-checks-for-
 | `stop_animations_on_battery` | Temporarily show paired stills on battery without changing manual playback choices. See below. | `false` |
 | `video_muted` | Mute video wallpapers, which then don't use the sound output at all. Takes effect immediately over mpv IPC; scenes have their own `scene_muted`. | `true` |
 | `video_volume` | Video volume, 0-100. Kept while muted, so unmuting lands where you left it without restarting mpvpaper. | `100` |
-| `video_when_hidden` | What a video does when a window covers it: `pause`, `stop` or `play`. Takes effect on the next video. `stop` plays it from the start again once uncovered, and after a freeze of two seconds or more. | `"pause"` |
+| `video_when_hidden` | What a video does when a window covers it: `pause`, `stop` or `play`. Takes effect on the next video. `stop` plays it from the start again once uncovered; a freeze of two seconds or more counts as covered too. | `"pause"` |
 | `video_hardware_decode` | Let mpv choose a hardware decoder. Turn off only to diagnose corruption, tearing or driver trouble. | `true` |
 | `video_interpolation` | Low-frame-rate smoothing: `off`, `oversample` or `linear`. Non-off modes use display-resample with the unambiguous active monitor refresh; mixed-rate All outputs stays unsmoothed. | `"off"` |
 | `scene_fps` | Native linux-wallpaperengine render-rate limit, 1-240 FPS. Video wallpapers keep their source rate because an mpv post-decode FPS filter does not reduce decoding work. | `30` |
@@ -286,7 +286,7 @@ colours.
 | `video_rotate` | `0`, `90`, `180` or `270` degrees. | `0` | yes |
 | `video_deband` | Smooth banding in gradients, at some GPU cost. | `false` | yes |
 | `video_scale` | mpv's scaling filter for a video smaller than the screen: empty (mpv's default), `bilinear`, `spline36`, `lanczos`, `ewa_lanczos`, `mitchell`. | `""` | no |
-| `video_hidden_trigger` | When `video_when_hidden` pauses or stops: only when hidden (empty), also behind a fullscreen window (`full`), or a fullscreen or maximized one (`max`); mpvpaper's `--auto-mode`. On niri, only `full` and `max` do anything: niri keeps asking a covered wallpaper for pictures, so mpvpaper never takes it for hidden. Greyed out while videos keep playing. | `""` | no |
+| `video_hidden_trigger` | When `video_when_hidden` pauses or stops: only when hidden (empty), also behind a fullscreen window (`full`), or a fullscreen or maximized one (`max`); mpvpaper's `--auto-mode`. On niri, only `full` and `max` work: niri keeps asking a covered wallpaper for pictures, so mpvpaper never sees it as hidden. Greyed out while videos keep playing. | `""` | no |
 | `scene_muted`, `scene_volume` | A scene's sound: silent, or at this volume (0-100). | `true`, `50` | yes |
 | `scene_audio_processing` | Let the engine record what the computer plays so a scene can move to it. | `true` | yes |
 | `scene_particles`, `scene_mouse`, `scene_parallax` | A scene's particles, mouse interaction and parallax. | `true` | yes |

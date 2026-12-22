@@ -25,31 +25,32 @@ Noctalia plugin talks to it.
 
 Current version: **0.4.3**, paired with Noctalia companion **0.3.1**
 (Noctalia 5.2; older Noctalia hosts keep companion 0.1.3).
-0.4.3 keeps a video playing when its sound output stops, and reads Noctalia
-5.8's palettes.
-0.4.2 makes a Wallpaper Engine item's still only from the item itself or your
-pick, never from a picture its author shipped (web wallpapers' previews are a
-setting), trusts pairing files only inside your library folders, and checks
-an item's type before every engine start, web wallpapers on or off.
-0.4.1 lists every kind of Wallpaper Engine item, plays presets, never runs an
-executable one, keeps web wallpapers off until you allow them, and puts
-mpvpaper's and linux-wallpaperengine's settings in the app.
-0.4.0 runs on any compositor Noctalia 5 supports, no longer only niri, and
-leaves the wallpaper renderers to be installed separately: the flake's
-NixOS and home-manager modules install them, and the app says when one is
-missing. 0.3.0 makes the redesigned interface the default, with every page ported;
-the classic window stays one Settings choice (or `--ui=classic`) away. It
-builds on 0.2.x, which updated 0.1.4 directly and reads every 0.1.4 file as
-it is. See the release notes for [0.4.3](docs/releases/v0.4.3.md),
-[0.4.2](docs/releases/v0.4.2.md),
-[0.4.1](docs/releases/v0.4.1.md),
-[0.4.0](docs/releases/v0.4.0.md),
-[0.3.2](docs/releases/v0.3.2.md),
-[0.3.1](docs/releases/v0.3.1.md),
-[0.3.0](docs/releases/v0.3.0.md),
-[0.2.2](docs/releases/v0.2.2.md), [0.2.1](docs/releases/v0.2.1.md) and
-[0.2.0](docs/releases/v0.2.0.md), and the [update guide](docs/updating.md),
-before updating an existing installation.
+
+- **0.4.3** keeps a video playing when its sound output stops, and reads
+  Noctalia 5.8's palettes.
+- **0.4.2** makes a Wallpaper Engine item's still only from the item itself or
+  your pick, never from a picture its author shipped (web wallpapers' previews
+  are a setting), trusts pairing files only inside your library folders, and
+  checks an item's type before every engine start, web wallpapers on or off.
+- **0.4.1** lists every kind of Wallpaper Engine item, plays presets, never
+  runs an executable one, keeps web wallpapers off until you allow them, and
+  puts mpvpaper's and linux-wallpaperengine's settings in the app.
+- **0.4.0** runs on any compositor Noctalia 5 supports, no longer only niri,
+  and leaves the wallpaper renderers to be installed separately: the flake's
+  NixOS and home-manager modules install them, and the app says when one is
+  missing.
+- **0.3.0** makes the redesigned interface the default, with every page
+  ported; the classic window stays one Settings choice (or `--ui=classic`)
+  away. It builds on 0.2.x, which updated 0.1.4 directly and reads every 0.1.4
+  file as it is.
+
+Before updating an existing installation, read the release notes for
+[0.4.3](docs/releases/v0.4.3.md), [0.4.2](docs/releases/v0.4.2.md),
+[0.4.1](docs/releases/v0.4.1.md), [0.4.0](docs/releases/v0.4.0.md),
+[0.3.2](docs/releases/v0.3.2.md), [0.3.1](docs/releases/v0.3.1.md),
+[0.3.0](docs/releases/v0.3.0.md), [0.2.2](docs/releases/v0.2.2.md),
+[0.2.1](docs/releases/v0.2.1.md) and [0.2.0](docs/releases/v0.2.0.md), and the
+[update guide](docs/updating.md).
 
 The app manages a local library, video/still pairings, playlists, schedules,
 Wallpaper Engine scenes, colour sync, and downloads from two wallpaper sites.
@@ -202,8 +203,8 @@ compilation error. Migration conflicts still require attention. See the
 [runtime contract](docs/runtime-config.md) and [migration guide](docs/migrating.md)
 for recovery details.
 
-When a wallpaper keeps failing, the service has the app save that at once, also
-while the window is closed, and once more when it stops.
+When a wallpaper keeps failing, the service has the app save that right away,
+even while the window is closed, and once more when the service stops.
 
 Stop playback with `wall-in-one ctl stop`, or shut down the runtime with
 `wall-in-one ctl quit`. The older `wall-in-one --service` command is a
@@ -412,9 +413,9 @@ the start. The interface reports when power information is unavailable. See
 surprise. Mute and the volume setting take effect on the video already playing
 instead of only on the next one -- they go over mpv's IPC, so the wallpaper does
 not blink. A muted video doesn't use the sound output at all. With sound on, a
-video whose output stops (Bluetooth headphones that switch to your phone, say)
-stands still for a second or two, then plays on without sound. The next video
-tries the output again, and so does turning the sound off and on.
+video whose output stops (say, Bluetooth headphones that switch to your phone)
+stands still for about a second and a half, then plays on without sound. The
+next video tries the output again, and so does turning the sound off and on.
 Wallpaper Engine scenes have their own sound setting, silent by default. Their
 engine accepts audio only at launch, so a scene's sound is apart from this
 live video slider, and changing it restarts the scene.
@@ -457,10 +458,12 @@ tearing, or driver-specific artifacts—not as a general performance tweak.
 **When covered by a window** chooses between pausing, stopping and carrying on.
 This one is an mpvpaper launch flag rather than an mpv property, so it cannot be
 retuned live and applies to the next video. Stop frees the video's memory and
-plays it from the start again once it's uncovered. mpvpaper takes any video
-that shows no new frame for two seconds as covered, so with Stop a long freeze
-starts the video over too. It warns that its automatic options "might not work
-as intended", which is why "Keep playing" stays reachable.
+plays it from the start again once it's uncovered. mpvpaper treats a video that
+shows no new frame for two seconds as covered, so with Stop a long freeze also
+starts the video over. On niri, "Only when it is hidden" never pauses or stops a
+video; choose a fullscreen or maximized trigger there. mpvpaper warns that its
+automatic options "might not work as intended", which is why "Keep playing"
+stays reachable.
 
 **Displays** defaults to one mirrored wallpaper, cursor and schedule everywhere.
 Independent mode gives every live connector its own assignment, schedule

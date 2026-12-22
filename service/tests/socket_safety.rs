@@ -182,6 +182,10 @@ fn a_dropped_unix_socket_is_reclaimed() {
     let config = fixture(&root);
     let socket = root.join("runtime.sock");
     drop(UnixListener::bind(&socket).unwrap());
+    // A process another test is just starting may still hold the listener.
+    while UnixStream::connect(&socket).is_ok() {
+        thread::sleep(Duration::from_millis(1));
+    }
 
     let mut child = spawn(&config, &socket);
     wait_for_socket(&socket);

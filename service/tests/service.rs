@@ -1506,7 +1506,7 @@ fn a_videos_dials_reach_mpvpaper_each_as_one_option() {
         .collect();
     assert!(!words.iter().any(|word| word == "--auto-mode"));
     let options = &words[words.iter().position(|w| w == "-o").unwrap() + 1];
-    let drawing = dials::fast_drawing(&plain.renderer, dials::mpv_folder().as_deref());
+    let drawing = dials::fast_drawing(&plain.renderer, &dials::mpv_folders(std::env::var_os));
     let first = [
         drawing,
         &["loop-file=inf panscan=1.0 terminal=no aid=no mute=no volume=50 hwdec=auto"],

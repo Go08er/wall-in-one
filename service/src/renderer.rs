@@ -1059,7 +1059,7 @@ impl Mpvpaper {
         let own = entry.video.as_ref();
         // First, so everything after it wins.
         let mut options: Vec<String> =
-            dials::fast_drawing(settings, dials::mpv_folder().as_deref())
+            dials::fast_drawing(settings, &dials::mpv_folders(std::env::var_os))
                 .iter()
                 .map(|option| option.to_string())
                 .collect();

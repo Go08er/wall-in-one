@@ -9,7 +9,8 @@
 
 use crate::config::{RendererSettings, SceneClamp, SceneScaling, VideoWhenHidden};
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::PathBuf;
 
 pub const MIN_VIDEO_SPEED: f64 = 0.25;
 pub const MAX_VIDEO_SPEED: f64 = 4.0;
@@ -230,34 +231,41 @@ pub fn renderer_needs_schema_seven(settings: &RendererSettings) -> bool {
         || !settings.scene_parallax
 }
 
-/// Where mpv looks for a person's own `mpv.conf`.
-pub fn mpv_folder() -> Option<PathBuf> {
+/// The folders mpv reads an `mpv.conf` from: all of these, or `MPV_HOME` alone.
+pub fn mpv_folders(variable: impl Fn(&'static str) -> Option<OsString>) -> Vec<PathBuf> {
     let folder = |name| {
-        std::env::var_os(name)
+        variable(name)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
-    folder("MPV_HOME").or_else(|| {
-        let home = folder("HOME");
-        let config = folder("XDG_CONFIG_HOME").or_else(|| Some(home.as_ref()?.join(".config")))?;
-        let new = config.join("mpv");
-        let old = home.map(|home| home.join(".mpv"));
-        old.filter(|old| !new.exists() && old.exists())
-            .or(Some(new))
-    })
+    if let Some(only) = folder("MPV_HOME") {
+        return vec![only];
+    }
+    let home = folder("HOME");
+    let config = folder("XDG_CONFIG_HOME").or_else(|| Some(home.as_ref()?.join(".config")));
+    [
+        config.map(|config| config.join("mpv")),
+        home.map(|home| home.join(".mpv")),
+        Some("/etc/mpv".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// mpv's options for drawing a video with little work for the graphics card.
-/// A chosen scaling filter or a person's own `mpv.conf` (in `mpv_folder`)
+/// A chosen scaling filter or a person's own `mpv.conf` (in `mpv_folders`)
 /// says how to draw already, and these would win over the latter: none then.
 /// `profile=fast` alone makes HDR videos pale and leaves dithering out; the
 /// other two bring both back.
 pub fn fast_drawing(
     settings: &RendererSettings,
-    mpv_folder: Option<&Path>,
+    mpv_folders: &[PathBuf],
 ) -> &'static [&'static str] {
     if settings.video_scale != VideoScale::Default
-        || mpv_folder.is_some_and(|folder| folder.join("mpv.conf").exists())
+        || mpv_folders
+            .iter()
+            .any(|folder| folder.join("mpv.conf").exists())
     {
         return &[];
     }
@@ -457,17 +465,42 @@ scene_clamp = ""
     fn a_video_is_drawn_fast_unless_somebody_chose_how() {
         let folder = std::env::temp_dir().join(format!("wall-in-one-mpv-{}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
+        // One is enough, wherever it stands among those mpv reads.
+        let folders = ["/nowhere".into(), folder.clone()];
         let mut settings = defaults();
         let fast = ["profile=fast", "hdr-compute-peak=auto", "dither=fruit"];
-        assert_eq!(fast_drawing(&settings, None), fast);
-        assert_eq!(fast_drawing(&settings, Some(&folder)), fast);
+        assert_eq!(fast_drawing(&settings, &folders), fast);
         assert!(fast.iter().all(|option| single_line(option)));
         settings.video_scale = VideoScale::Lanczos;
-        assert!(fast_drawing(&settings, None).is_empty());
+        assert!(fast_drawing(&settings, &folders).is_empty());
         settings.video_scale = VideoScale::Default;
         std::fs::write(folder.join("mpv.conf"), "").unwrap();
-        assert!(fast_drawing(&settings, Some(&folder)).is_empty());
+        assert!(fast_drawing(&settings, &folders).is_empty());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn mpv_reads_all_its_folders_or_mpv_home_alone() {
+        let folders = |set: &[(&str, &str)]| {
+            mpv_folders(|name| {
+                let (_, value) = set.iter().find(|(known, _)| *known == name)?;
+                Some(value.into())
+            })
+        };
+        let paths = |all: &[&str]| all.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            folders(&[("HOME", "/me"), ("XDG_CONFIG_HOME", "")]),
+            paths(&["/me/.config/mpv", "/me/.mpv", "/etc/mpv"])
+        );
+        assert_eq!(
+            folders(&[("HOME", "/me"), ("XDG_CONFIG_HOME", "/config")]),
+            paths(&["/config/mpv", "/me/.mpv", "/etc/mpv"])
+        );
+        assert_eq!(
+            folders(&[("HOME", "/me"), ("MPV_HOME", "/mine")]),
+            paths(&["/mine"])
+        );
+        assert_eq!(folders(&[]), paths(&["/etc/mpv"]));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Maintainer: goober <149829787+Go08er@users.noreply.github.com>
 
 pkgname=wall-in-one
-pkgver=0.4.3
+pkgver=0.4.4
 pkgrel=1
 pkgdesc='Wallpaper manager for Wayland with Noctalia palette sync'
 arch=(x86_64 aarch64)
@@ -41,7 +41,7 @@ optdepends=(
   'linux-wallpaperengine: Wallpaper Engine scenes (AUR: linux-wallpaperengine-git)'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('e92751132bc3de5d2ed4eae0818d86a87073c7e2f824ebcd2bf6931bf83da8cb')
+sha256sums=('814c5f5e8e59216fb72dae71f45dcf2696cecf5cb21bf13a10916ecb37cccbac')
 
 prepare() {
   cd "$pkgname-$pkgver"

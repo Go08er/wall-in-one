@@ -1,6 +1,6 @@
 pkgbase = wall-in-one
 	pkgdesc = Wallpaper manager for Wayland with Noctalia palette sync
-	pkgver = 0.4.3
+	pkgver = 0.4.4
 	pkgrel = 1
 	url = https://github.com/Go08er/wall-in-one
 	arch = x86_64
@@ -24,7 +24,7 @@ pkgbase = wall-in-one
 	depends = python-gobject
 	optdepends = mpvpaper: video wallpapers (AUR)
 	optdepends = linux-wallpaperengine: Wallpaper Engine scenes (AUR: linux-wallpaperengine-git)
-	source = wall-in-one-0.4.3.tar.gz::https://github.com/Go08er/wall-in-one/archive/refs/tags/v0.4.3.tar.gz
-	sha256sums = e92751132bc3de5d2ed4eae0818d86a87073c7e2f824ebcd2bf6931bf83da8cb
+	source = wall-in-one-0.4.4.tar.gz::https://github.com/Go08er/wall-in-one/archive/refs/tags/v0.4.4.tar.gz
+	sha256sums = 814c5f5e8e59216fb72dae71f45dcf2696cecf5cb21bf13a10916ecb37cccbac
 
 pkgname = wall-in-one

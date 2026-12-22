@@ -20,6 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk, Pango
 
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.next import schedule_model as model
 from wall_in_one.ui.next.schedule_calendar import WeekPreview
 from wall_in_one.ui.next.schedule_state import MINUTES_IN_A_DAY, RuleView, Scheduling, Settled
@@ -297,7 +298,7 @@ class RuleEditor(Adw.Dialog):
         if self.draft.connector and self.draft.connector not in self._connectors:
             self._connectors.append(self.draft.connector)
         labels = ["All displays", *self._connectors[1:]]
-        self.display_row = plain(Adw.ComboRow, title="Display", model=Gtk.StringList.new(labels))
+        self.display_row = choice_row(title="Display", model=Gtk.StringList.new(labels))
         self.display_row.set_selected(self._connectors.index(self.draft.connector))
         if self.scheduling.saved_display_mode() == "mirrored":
             self.display_row.set_subtitle(

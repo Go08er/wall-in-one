@@ -36,6 +36,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.next import widgets
 from wall_in_one.ui.next.settings_state import (
     PALETTE_ORIGINS,
@@ -490,7 +491,7 @@ class PalettesDialog(Adw.Dialog):
             description="What each generator makes of one of your stills: the same code "
             "Noctalia runs, so this is the result rather than an approximation.",
         )
-        self._source_row = plain(Adw.ComboRow, title="Wallpaper", model=Gtk.StringList.new([]))
+        self._source_row = choice_row(title="Wallpaper", model=Gtk.StringList.new([]))
         self._source_row.connect("notify::selected", self._on_source)
         group.add(self._source_row)
         self.sync = plain(

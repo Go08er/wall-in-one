@@ -32,6 +32,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from wall_in_one.ui import runtime_truth, unnamed_pick
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.next import widgets
 from wall_in_one.ui.next.displays_arrangement import CSS as ARRANGEMENT_CSS
 from wall_in_one.ui.next.displays_arrangement import Arrangement, LinkGlyph, MonitorTile, TileInfo
@@ -320,7 +321,7 @@ class DisplaysPage(Page):
         group.append(Gtk.ListBoxRow(activatable=False, child=row))
 
         # Play a playlist now: a runtime choice, held until the schedule is resumed.
-        self.play_row = plain(Adw.ComboRow, title="Playing now")
+        self.play_row = choice_row(title="Playing now")
         self.play_row.connect("notify::selected", self._on_play)
         group.append(self.play_row)
 
@@ -350,7 +351,7 @@ class DisplaysPage(Page):
     def _build_settings(self) -> Gtk.Widget:
         group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         group.add_css_class("boxed-list")
-        self.plays_row = plain(Adw.ComboRow, title="When nothing is scheduled")
+        self.plays_row = choice_row(title="When nothing is scheduled")
         self.plays_row.set_subtitle_lines(3)
         self.plays_row.connect("notify::selected", self._on_plays)
         group.append(self.plays_row)

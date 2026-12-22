@@ -39,6 +39,7 @@ gi.require_version("Graphene", "1.0")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango
 
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.next import widgets
 from wall_in_one.ui.next.catalog import kind_text, quoted
 from wall_in_one.ui.next.page import Page, not_ported
@@ -690,11 +691,11 @@ class PlaylistPage(Page):
         self._playback.append(label)
         group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         group.add_css_class("boxed-list")
-        self.interval_row = plain(Adw.ComboRow, title="Change")
+        self.interval_row = choice_row(title="Change")
         self.interval_row.set_tooltip_text("How often the next wallpaper comes on")
         self.interval_row.connect("notify::selected", self._on_interval)
         group.append(self.interval_row)
-        self.shuffle_row = plain(Adw.ComboRow, title="Order")
+        self.shuffle_row = choice_row(title="Order")
         self.shuffle_row.connect("notify::selected", self._on_shuffle)
         group.append(self.shuffle_row)
         self._playback.append(group)

@@ -24,6 +24,7 @@ from wall_in_one.theme import source
 from wall_in_one.theme.noctalia import ALL_SCHEMES
 from wall_in_one.theme.palette import Palette
 from wall_in_one.ui import dial_rows, runtime_truth
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.launch_rows import LaunchRows
 from wall_in_one.ui.next.catalog import (
     WEB_PREVIEWS_EXPLAINED,
@@ -432,8 +433,7 @@ class PreferencesPage(Adw.PreferencesPage):
         )
         group.add(scene_status)
 
-        self._display_mode = plain(
-            Adw.ComboRow,
+        self._display_mode = choice_row(
             title="Displays",
             subtitle="Same wallpaper everywhere is lighter; independent mode unlocks connector "
             "assignments, schedules and separate Quick choices",
@@ -446,8 +446,7 @@ class PreferencesPage(Adw.PreferencesPage):
 
         self._theme_connectors: tuple[str, ...] = ()
         self._theme_attached: frozenset[str] = frozenset()
-        self._theme_source = plain(
-            Adw.ComboRow,
+        self._theme_source = choice_row(
             title="Colours follow",
             subtitle="Choose which display drives Noctalia's one shell-wide palette",
         )
@@ -489,8 +488,7 @@ class PreferencesPage(Adw.PreferencesPage):
         self._hardware_decode.connect("notify::active", self._on_changed)
         group.add(self._hardware_decode)
 
-        self._interpolation = plain(
-            Adw.ComboRow,
+        self._interpolation = choice_row(
             title="Smooth low-frame-rate videos",
             subtitle="Uses an unambiguous active-monitor refresh; mixed-rate All outputs keeps "
             "source cadence. Linear blending may ghost",
@@ -516,8 +514,7 @@ class PreferencesPage(Adw.PreferencesPage):
         self._scene_fps.connect("notify::value", self._on_changed)
         group.add(self._scene_fps)
 
-        self._scene_scaling = plain(
-            Adw.ComboRow,
+        self._scene_scaling = choice_row(
             title="Wallpaper Engine scaling",
             subtitle="Global scene fit; videos keep their own Fill behavior",
             model=Gtk.StringList.new(
@@ -527,8 +524,7 @@ class PreferencesPage(Adw.PreferencesPage):
         self._scene_scaling.connect("notify::selected", self._on_changed)
         group.add(self._scene_scaling)
 
-        self._scene_clamp = plain(
-            Adw.ComboRow,
+        self._scene_clamp = choice_row(
             title="Wallpaper Engine texture edges",
             subtitle="Controls sampling outside a scene's texture bounds",
             model=Gtk.StringList.new([_CLAMP_LABELS[choice] for choice in scenes.CLAMP_CHOICES]),
@@ -536,8 +532,7 @@ class PreferencesPage(Adw.PreferencesPage):
         self._scene_clamp.connect("notify::selected", self._on_changed)
         group.add(self._scene_clamp)
 
-        self._when_hidden = plain(
-            Adw.ComboRow,
+        self._when_hidden = choice_row(
             title="When covered by a window",
             subtitle="Takes effect on the next video. Stop plays it from the start again, "
             "and can take a long freeze for a window. Try 'Keep playing' if the others misbehave",
@@ -773,8 +768,7 @@ class PreferencesPage(Adw.PreferencesPage):
         self._palette_source = plain(Adw.ActionRow, title="Palette source")
         group.add(self._palette_source)
 
-        self._scheme = plain(
-            Adw.ComboRow,
+        self._scheme = choice_row(
             title="Default adaptive colour scheme",
             subtitle="For previews and adaptive pairings without a chosen scheme. "
             "Explicit pairing colours stay unchanged",

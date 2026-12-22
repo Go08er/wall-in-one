@@ -24,6 +24,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 from wall_in_one import dials
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.plain_text import plain
 
 #: How long a number has to stay put before it is handed on, in milliseconds.
@@ -219,8 +220,7 @@ def setting_row(dial: dials.Dial) -> Adw.PreferencesRow:
             adjustment=adjustment,
             digits=_digits(dial.step) if dial.kind == "float" else 0,
         )
-    return plain(
-        Adw.ComboRow,
+    return choice_row(
         title=dial.label,
         subtitle=dial.help,
         model=Gtk.StringList.new([label for _value, label in dial.choices]),
@@ -401,8 +401,7 @@ def property_row(
         row = action
     elif setting.type == "combo":
         values = [value for value, _label in setting.options]
-        combo = plain(
-            Adw.ComboRow,
+        combo = choice_row(
             title=setting.label,
             model=Gtk.StringList.new([label for _value, label in setting.options]),
         )

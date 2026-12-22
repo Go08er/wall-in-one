@@ -26,6 +26,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
 
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.next.prefs import (
     GPU_NOTE,
     INTERFACE_CHOICES,
@@ -43,8 +44,7 @@ class LaunchRows:
         self._report = report
         #: Set while the rows are being shown what is durable, not edited.
         self._showing = False
-        self.interface = plain(
-            Adw.ComboRow,
+        self.interface = choice_row(
             title="Interface",
             subtitle=INTERFACE_NOTE,
             model=Gtk.StringList.new([label for _key, label in INTERFACE_CHOICES]),

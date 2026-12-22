@@ -55,6 +55,7 @@ from gi.repository import Adw, Gio, GLib, Graphene, Gtk
 
 from wall_in_one import dials
 from wall_in_one.programs import SCENE_ENGINE_MISSING
+from wall_in_one.ui.choice_row import choice_row
 from wall_in_one.ui.next import widgets
 from wall_in_one.ui.next.catalog import (
     CLASSIC_HINT,
@@ -453,8 +454,7 @@ class SettingsPage(Page):
     def _combo(
         self, title: str, subtitle: str, key: str, choices: tuple[tuple[Any, str], ...]
     ) -> Adw.ComboRow:
-        row = plain(
-            Adw.ComboRow,
+        row = choice_row(
             title=title,
             subtitle=subtitle,
             model=Gtk.StringList.new([label for _value, label in choices]),
@@ -821,8 +821,7 @@ class SettingsPage(Page):
             ),
             "mirror mirrored independent same every output connector",
         )
-        self._theme_row = plain(
-            Adw.ComboRow,
+        self._theme_row = choice_row(
             title="Colours follow",
             subtitle="Choose which display drives Noctalia's one shell-wide palette",
         )

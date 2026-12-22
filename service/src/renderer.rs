@@ -6,7 +6,7 @@ use crate::dials;
 use crate::outputs::{Output, OutputSource, WaylandOutputs};
 use crate::workshop;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -629,6 +629,8 @@ struct Line {
     heard: Vec<u8>,
     /// How many commands mpv has yet to answer.
     unanswered: usize,
+    /// What `settle` read, for whoever looks after the video.
+    kept: VecDeque<serde_json::Value>,
 }
 
 impl Line {
@@ -639,6 +641,7 @@ impl Line {
             stream,
             heard: Vec::new(),
             unanswered: 0,
+            kept: VecDeque::new(),
         })
     }
 
@@ -654,6 +657,13 @@ impl Line {
 
     /// The next event or answer, if there is one.
     fn next(&mut self) -> std::io::Result<Option<serde_json::Value>> {
+        match self.kept.pop_front() {
+            Some(said) => Ok(Some(said)),
+            None => self.read(),
+        }
+    }
+
+    fn read(&mut self) -> std::io::Result<Option<serde_json::Value>> {
         let mut chunk = [0_u8; 4096];
         loop {
             if let Some(end) = self.heard.iter().position(|byte| *byte == b'\n') {
@@ -677,11 +687,11 @@ impl Line {
     /// Waits until mpv has answered everything.
     fn settle(&mut self, deadline: Instant) -> std::io::Result<()> {
         while self.unanswered > 0 {
-            match self.next()? {
+            match self.read()? {
                 Some(said) if said["event"].is_null() && said["error"] != "success" => {
                     return Err(std::io::Error::other(format!("mpv answered {said}")));
                 }
-                Some(_) => {}
+                Some(said) => self.kept.push_back(said),
                 None => {
                     wait_slice(deadline, &IPC_ABANDONED)?;
                     thread::sleep(Duration::from_millis(1));
@@ -736,7 +746,7 @@ impl Watch {
                 self.sound = None;
             } else if let Some(clock) = said["data"].as_str() {
                 match &self.sound {
-                    Some((seen, since)) if seen == clock => {
+                    Some((seen, since)) if stands_still(seen, clock) => {
                         if now >= *since + SOUND_STALL {
                             self.sound = None;
                             return Ok(true);
@@ -850,12 +860,12 @@ impl Mpvpaper {
             return Ok(());
         }
         self.hang_up();
-        let mut line = match Line::open(self.socket()?, deadline) {
-            Err(error) if put_away(&error) => return Ok(()),
-            line => line?,
-        };
-        if line.say(commands).is_ok() {
-            self.line = Some(line);
+        let line = Line::open(self.socket()?, deadline)
+            .and_then(|mut line| line.say(commands).map(|()| line));
+        match line {
+            Ok(line) => self.line = Some(line),
+            Err(error) if put_away(&error) => {}
+            Err(error) => return Err(error),
         }
         Ok(())
     }
@@ -1232,6 +1242,20 @@ impl VideoRenderer for Mpvpaper {
         };
         // `NotFound`: see `tell`.
         told.is_ok() || told.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
+/// Whether two `SOUND_CLOCK`s are of a video that stands still. Through
+/// PulseAudio, the sound of an output that stopped still trembles, so less than
+/// a tenth of a second is nothing. A video at its slowest takes 0.4 s for that.
+fn stands_still(then: &str, now: &str) -> bool {
+    fn sound(clock: &str) -> Option<(f64, &str)> {
+        let (sound, picture) = clock.split_once(' ')?;
+        Some((sound.parse().ok()?, picture))
+    }
+    match (sound(then), sound(now)) {
+        (Some(then), Some(now)) => then.1 == now.1 && (then.0 - now.0).abs() < 0.1,
+        _ => then == now,
     }
 }
 
@@ -2828,6 +2852,7 @@ palette = { kind = "keep" }
     const OBSERVE: &str = "{\"command\":[\"unobserve_property\",1]}\n\
                            {\"command\":[\"observe_property\",1,\"pause\"]}\n";
     const DRAW: &str = "{\"command\":[\"show-text\",\" \",\"1\"]}\n";
+    const SOUND_WHERE: &str = "expand-text";
     const SOUND_OFF: &str = "{\"command\":[\"set\",\"aid\",\"no\"]}\n";
     const POLL: Duration = Duration::from_millis(25);
 
@@ -2861,7 +2886,7 @@ palette = { kind = "keep" }
             }
             let asked = mpv.asked();
             mpv.obey(asked.matches("observe_property").count());
-            if asked.contains("expand-text") {
+            if asked.contains(SOUND_WHERE) {
                 if let Some(event) = event {
                     mpv.say(json!({"event": event}));
                 }
@@ -2909,6 +2934,42 @@ palette = { kind = "keep" }
 
         renderer.stop();
         assert!(!live_file(&socket).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_sound_that_only_trembles_has_stopped() {
+        // PulseAudio, a video that moves at the lowest speed, one whose picture
+        // stands still while its sound goes on, and one with no sound to place.
+        assert!(stands_still("1.943330 1.966667", "1.943360 1.966667"));
+        assert!(!stands_still("1.943330 1.966667", "2.005830 2.000000"));
+        assert!(!stands_still("1.943330 1.966667", "2.068330 1.966667"));
+        assert!(stands_still("missing 0.000000", "missing 0.000000"));
+        assert!(!stands_still("missing 0.000000", "0.000000 0.000000"));
+    }
+
+    #[test]
+    fn a_new_volume_leaves_what_mpv_said_of_the_sound() {
+        let (root, socket) = scratch_socket("mpv-sound-volume");
+        let mut renderer = sounding(&socket);
+        let mut mpv = FakeMpv::new(&socket);
+        let start = renderer.next_watch;
+        let clock = || json!({"data": "0.9 1.0", "error": "success"});
+        renderer.look_after(start);
+        assert_eq!(mpv.asked(), OBSERVE);
+        mpv.obey(2);
+        renderer.look_after(start);
+        assert!(mpv.asked().contains(SOUND_WHERE));
+        mpv.say(clock());
+        renderer.look_after(start);
+        renderer.look_after(start + SOUND_CHECK);
+        assert!(mpv.asked().contains(SOUND_WHERE));
+        // The volume waits for its answers, and the one about the sound is
+        // among them.
+        mpv.say(clock());
+        mpv.obey(2);
+        assert!(renderer.set_volume(false, 40));
+        assert!(renderer.look_after(start + SOUND_STALL));
         fs::remove_dir_all(root).unwrap();
     }
 

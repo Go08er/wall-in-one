@@ -789,7 +789,7 @@ def test_a_palette_without_a_light_variant_is_dark_in_both(
 
 @pytest.mark.parametrize("dark", [{}, {"primary": None}])
 def test_a_format_2_palette_without_colours_is_refused(dark: dict[str, object]) -> None:
-    with pytest.raises(palettes.PaletteError, match="dark variant defines no recognised colours"):
+    with pytest.raises(PaletteError, match="dark variant defines no recognised colours"):
         palettes.parse_document(json.dumps({"version": 2, "dark": dark, "light": {}}))
 
 

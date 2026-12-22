@@ -59,13 +59,19 @@ def _weakly[Kind: GObject.Object](thing: Kind) -> Callable[[], Kind | None]:
 
 
 def _in_list(row: Adw.ComboRow) -> Gtk.SignalListItemFactory:
-    """The open list: each text, and a check mark after the chosen one."""
-    row_of = _weakly(row)
-    handlers: dict[Gtk.ListItem, int] = {}
+    """The open list: each text, and a check mark after the chosen one.
 
-    def mark(item: Gtk.ListItem) -> None:
-        row, line = row_of(), item.get_child()
-        if row is not None and isinstance(line, Gtk.Box) and (image := line.get_last_child()):
+    Nothing here may be called when the list is taken apart ("unbind", "teardown"): that also
+    happens after Python's end, when the program quits, and then it crashes.
+    """
+    row_of = _weakly(row)
+
+    def mark(item: Gtk.ListItem | None) -> None:
+        row = row_of()
+        if row is None or item is None:
+            return
+        line = item.get_child()
+        if isinstance(line, Gtk.Box) and (image := line.get_last_child()):
             image.set_opacity(row.get_selected() == item.get_position())
 
     def setup(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
@@ -79,7 +85,8 @@ def _in_list(row: Adw.ComboRow) -> Gtk.SignalListItemFactory:
         item.set_child(line)
         if (row := row_of()) is not None:
             # An item stays in the list while another one is chosen.
-            handlers[item] = row.connect("notify::selected", lambda *_args: mark(item))
+            item_of = _weakly(item)
+            row.connect("notify::selected", lambda *_args: mark(item_of()))
 
     def bind(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
         line, text = item.get_child(), item.get_item()
@@ -89,13 +96,7 @@ def _in_list(row: Adw.ComboRow) -> Gtk.SignalListItemFactory:
         label.set_label(text.get_string())
         mark(item)
 
-    def teardown(_factory: Gtk.SignalListItemFactory, item: Gtk.ListItem) -> None:
-        handler = handlers.pop(item, None)
-        if handler is not None and (row := row_of()) is not None:
-            row.disconnect(handler)
-
     factory = Gtk.SignalListItemFactory()
     factory.connect("setup", setup)
     factory.connect("bind", bind)
-    factory.connect("teardown", teardown)
     return factory

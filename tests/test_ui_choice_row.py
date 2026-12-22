@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+
+import wall_in_one
 
 pytestmark = pytest.mark.gui
 
@@ -94,3 +100,37 @@ def test_a_choice_ends_where_it_does_in_a_row_of_libadwaitas_own() -> None:
         assert abs(ends[0] - ends[1]) <= 2
     finally:
         window.destroy()
+
+
+_ENDS_WITH_A_ROW = """
+import gi
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk
+from wall_in_one.ui.choice_row import choice_row
+
+Adw.init()
+row = choice_row("Order", model=Gtk.StringList.new(["Shuffle", "In order"]))
+group = Adw.PreferencesGroup()
+group.add(row)
+window = Gtk.Window(child=group)
+window.present()
+loop = GLib.MainLoop()
+GLib.timeout_add(400, loop.quit)
+loop.run()
+window.destroy()
+print("ends")
+"""
+
+
+def test_a_program_that_still_holds_a_row_ends_without_a_crash() -> None:
+    """GTK takes its list apart when Python has ended already."""
+    done = subprocess.run(
+        [sys.executable, "-c", _ENDS_WITH_A_ROW],
+        env=os.environ | {"PYTHONPATH": str(Path(wall_in_one.__file__).parents[1])},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.stdout == "ends\n", done.stderr
+    assert done.returncode == 0

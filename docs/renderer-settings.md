@@ -23,12 +23,26 @@ flake's nixpkgs pins. Paths below are relative to each tree.
 | `scene_scaling`, `scene_clamp` | lwpe `--scaling`, `--clamp` | argv, per `--screen-root` |
 | `own_scene_renderer` | whether the service starts lwpe at all | — |
 
-Fixed, not settings: mpv `loop-file=inf`, `panscan=1.0`, `terminal=no`,
-`input-ipc-server=<the service's socket>`; mpvpaper and lwpe `--layer
-background`; lwpe `--silent` (`runtime.toml` writes `scene_muted = true`,
-`scene_volume = 0`, `scene_pause_when_covered = true` as constants). Those
-three keys already exist in `[renderer]`, so making them real settings needs
-no new wire key at all.
+Fixed, not settings:
+
+- mpv `loop-file=inf`, `panscan=1.0`, `terminal=no`,
+  `input-ipc-server=<the service's socket>`.
+- mpv `profile=fast`, `hdr-compute-peak=auto`, `dither=fruit`, first, so every
+  option after them wins. `profile=fast` alone makes HDR videos pale and drops
+  dithering; the other two bring both back. Left out when a scaling filter is
+  chosen or an own `mpv.conf` exists (in `$MPV_HOME`, else
+  `$XDG_CONFIG_HOME/mpv` or `~/.config/mpv`, or mpv's old `~/.mpv` when
+  only that one exists): both say how to draw already.
+- `CUDA_DISABLE_PERF_BOOST=1` in mpvpaper's environment only, so NVIDIA's
+  driver doesn't hold the card at its top clocks while a video plays or is
+  paused. Other drivers ignore it.
+- mpvpaper and lwpe `--layer background`; lwpe `--silent` (`runtime.toml`
+  writes `scene_muted = true`, `scene_volume = 0`,
+  `scene_pause_when_covered = true` as constants). Those three keys already
+  exist in `[renderer]`, so making them real settings needs no new wire key at
+  all.
+
+Every dial left at its default adds no option of its own.
 
 ## mpvpaper: how options reach mpv, and why that decides the allowlist
 
@@ -87,7 +101,7 @@ details), shown as "Default (…)" or overridden, each with its own reset.
 | Brightness, contrast, saturation, gamma | `brightness=` … `gamma=` | -100..100 | yes | yes |
 | Rotation | `video-rotate=` | 0, 90, 180, 270 | yes | yes |
 | Deband | `deband=yes\|no` | on/off | yes | yes |
-| Scaling filter | `scale=` | mpv's default, bilinear, spline36, lanczos, ewa_lanczos, mitchell | yes | — |
+| Scaling filter | `scale=` | Fast (least power: no `scale=`, see "Fixed, not settings"), bilinear, spline36, lanczos, ewa_lanczos, mitchell | yes | — |
 | Pause or stop also when a window is | mpvpaper `--auto-mode` | hidden only (today), fullscreen, maximized | yes | — |
 | (existing) Mute, volume, hardware decoding, smoothing, when hidden | as before | as before | yes | — |
 

@@ -23,9 +23,11 @@ Noctalia plugin talks to it.
 
 ## Status
 
-Current version: **0.4.3**, paired with Noctalia companion **0.3.1**
+Current version: **0.4.4**, paired with Noctalia companion **0.3.1**
 (Noctalia 5.2; older Noctalia hosts keep companion 0.1.3).
 
+- **0.4.4** has a video wallpaper use much less of the graphics card, and
+  shows every choice in a list in full.
 - **0.4.3** keeps a video playing when its sound output stops, and reads
   Noctalia 5.8's palettes.
 - **0.4.2** makes a Wallpaper Engine item's still only from the item itself or
@@ -45,12 +47,12 @@ Current version: **0.4.3**, paired with Noctalia companion **0.3.1**
   file as it is.
 
 Before updating an existing installation, read the release notes for
-[0.4.3](docs/releases/v0.4.3.md), [0.4.2](docs/releases/v0.4.2.md),
-[0.4.1](docs/releases/v0.4.1.md), [0.4.0](docs/releases/v0.4.0.md),
-[0.3.2](docs/releases/v0.3.2.md), [0.3.1](docs/releases/v0.3.1.md),
-[0.3.0](docs/releases/v0.3.0.md), [0.2.2](docs/releases/v0.2.2.md),
-[0.2.1](docs/releases/v0.2.1.md) and [0.2.0](docs/releases/v0.2.0.md), and the
-[update guide](docs/updating.md).
+[0.4.4](docs/releases/v0.4.4.md), [0.4.3](docs/releases/v0.4.3.md),
+[0.4.2](docs/releases/v0.4.2.md), [0.4.1](docs/releases/v0.4.1.md),
+[0.4.0](docs/releases/v0.4.0.md), [0.3.2](docs/releases/v0.3.2.md),
+[0.3.1](docs/releases/v0.3.1.md), [0.3.0](docs/releases/v0.3.0.md),
+[0.2.2](docs/releases/v0.2.2.md), [0.2.1](docs/releases/v0.2.1.md) and
+[0.2.0](docs/releases/v0.2.0.md), and the [update guide](docs/updating.md).
 
 The app manages a local library, video/still pairings, playlists, schedules,
 Wallpaper Engine scenes, colour sync, and downloads from two wallpaper sites.

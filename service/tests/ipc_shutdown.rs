@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use wall_in_one_service::renderer::{IPC_ABANDONED, mpv_ipc};
+use wall_in_one_service::renderer::{IPC_ABANDONED, connect_until};
 
 static TERM_SEEN: AtomicBool = AtomicBool::new(false);
 
@@ -64,19 +64,14 @@ fn sigterm_abandons_a_stalled_mpv_exchange_at_once() {
         thread::sleep(Duration::from_millis(300));
         unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
     });
-    let pause = serde_json::json!(["set_property", "pause", true]);
     let started = Instant::now();
-    let result = mpv_ipc(
-        &socket,
-        &pause,
-        started + Duration::from_secs(30),
-        &IPC_ABANDONED,
-    );
+    let deadline = started + Duration::from_secs(30);
+    let result = connect_until(&socket, deadline, &IPC_ABANDONED);
     let elapsed = started.elapsed();
     signaller.join().unwrap();
 
     assert!(TERM_SEEN.load(Ordering::Relaxed));
-    let error = result.unwrap_err();
+    let error = result.unwrap_err().to_string();
     assert!(error.contains("shutting down"), "{error}");
     assert!(
         elapsed >= Duration::from_millis(300) && elapsed < Duration::from_millis(1000),
@@ -84,15 +79,7 @@ fn sigterm_abandons_a_stalled_mpv_exchange_at_once() {
     );
     // Every later exchange, for another output say, fails at once.
     let again = Instant::now();
-    assert!(
-        mpv_ipc(
-            &socket,
-            &pause,
-            again + Duration::from_secs(30),
-            &IPC_ABANDONED
-        )
-        .is_err()
-    );
+    assert!(connect_until(&socket, deadline, &IPC_ABANDONED).is_err());
     assert!(again.elapsed() < Duration::from_millis(100));
 
     drop(filler);

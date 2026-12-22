@@ -12,13 +12,13 @@ The compiler retains schema 4, byte for byte for unchanged inputs, while
 `stop_animations_on_battery` is false. Enabling that option emits schema 5 with
 `settings.stop_animations_on_battery = true`. The new service accepts both
 versions; a schema-4 document cannot enable the new policy. This preserves
-older upgrade journals and prevents an older service from silently ignoring
-an enabled battery preference. A document with a Wallpaper Engine preset is
-schema 6, which carries everything 5 does; only such a document is (see
-below, after the entry fields). One with a renderer dial off its default is
-schema 7, which carries everything 6 does ([renderer dials](#renderer-dials-schema-7)).
-One with a playlist that plays nothing, or that allows web wallpapers, is
-schema 8, which carries everything 7 does ([nothing to play](#nothing-to-play-schema-8)).
+older upgrade journals and prevents an older service from silently ignoring an
+enabled battery preference. A document with a Wallpaper Engine preset is schema
+6, which carries everything 5 does (see below, after the entry fields). One
+with a renderer dial off its default is schema 7, which carries everything 6
+does ([renderer dials](#renderer-dials-schema-7)). One with a playlist that
+plays nothing, or that allows web wallpapers, is schema 8, which carries
+everything 7 does ([nothing to play](#nothing-to-play-schema-8)).
 
 From 0.4.0 the compiler no longer writes `[renderer] niri_program`, which
 0.3.x and earlier wrote when the service asked niri for displays. The service
@@ -210,17 +210,17 @@ a value over 256 bytes or with control characters, a non-numeric
 `scene_base`, or either key on a still or video, or in a document below
 schema 6.
 
-A document with a preset is **schema 6**, and only such a document: every
-other one keeps schema 4 (or 5 with the battery option), byte for byte what
-0.4.0 writes and reads. Schema 6 carries everything schema 5 does. A 0.4.0
-service refuses a preset document whole (an unknown field), so before
-publishing one the app asks the running service, as it does for schema 5;
-when it doesn't list 6 in `supported_config_schemas` (or can't be asked, or
-its loaded units can't be verified as current), the document is published
-**without the presets**, and the app says once that they play after the
-service is restarted and its units are current. Everything else keeps updating. A
-service that isn't running gets the document with them, as an offline
-preparation does for schema 5. See
+A document with a preset is **schema 6**, or 7 or 8 when it needs those for
+something else. One with nothing newer than 0.4.0 keeps schema 4 (or 5 with the
+battery option), byte for byte what 0.4.0 writes and reads. Schema 6 carries
+everything schema 5 does. A 0.4.0 service refuses a preset document whole (an
+unknown field), so before publishing one the app asks the running service, as
+it does for schema 5; when it doesn't list 6 in `supported_config_schemas` (or
+can't be asked, or its loaded units can't be verified as current), the document
+is published **without the presets**, and the app says once that they play
+after the service is restarted and its units are current. Everything else keeps
+updating. A service that isn't running gets the document with them, as an
+offline preparation does for schema 5. See
 [Wallpaper Engine items](wallpaper-engine.md#carrying-it-to-the-service-additive-optional-fields-schema-6).
 
 `config_generation` is a 64-character lowercase SHA-256 token. The Python
@@ -274,22 +274,28 @@ updates active video children through IPC and changes later launch defaults
 without a renderer hand-over. Muted, a video plays without its sound track
 (`aid=no`): mpv times a video by its sound, silent or not, so an output that
 stops would freeze it. With sound on, the service asks mpv four times a second,
-and at every look once they stop, where the sound and the picture are, and takes
-the track away once both have stood still for 1.5 seconds. A video that starts
-over in that time, as a very short one does, has not stood still. 1.5 seconds is
-under the two seconds without a frame after which mpvpaper takes a video for
-covered, so `video_when_hidden = "stop"` doesn't start it over. `video_muted`
-stays as it is. The track, the volume and pause are also in a small file beside
-mpv's socket which mpv includes: with `"stop"`, mpvpaper ends mpv while a window
-covers the video and later starts it from its first command line, and the file
-brings it up to date.
+and at every look once they stop, where the sound and the picture are, and
+takes the track away once both have stood still for 1.5 seconds. A video that
+starts over in that time, as a very short one does, has not stood still. 1.5
+seconds is under the two seconds without a frame after which mpvpaper takes a
+video for covered, so `video_when_hidden = "stop"` doesn't start it over.
+mpvpaper counts a pause as time without a frame, so a video that goes on is
+drawn once more. `video_muted` stays as it is. The track, the volume and pause
+are also in a small file beside mpv's socket which mpv includes: with `"stop"`,
+mpvpaper ends mpv while a window covers the video and later starts it from its
+first command line, and the file brings it up to date.
+
+Pausing and playing have mpv read that file again (`load-config-file`), so a
+request mpv has no time for until later finds what holds then. A change waits
+for mpv's answer, 2 seconds at most. A video that doesn't answer is paused by
+stopping its process.
 
 With `"pause"`, mpvpaper plays a video again when the window goes away, also one
 paused by hand meanwhile. mpv tells the service so, which pauses it again within
 a few frames; it is mute while it is paused. For this and for the sound, the
-service keeps one connection to each mpv, and never waits for an answer on it.
-Pressing Play plays a video even while a window covers it, until the window next
-goes away and comes back.
+service keeps one connection to each mpv, and doesn't wait for its answers.
+Play after a pause by hand plays a video even while a window covers it, until
+the window next goes away and comes back.
 
 A scene's sound is its own, `scene_muted` and
 `scene_volume` (linux-wallpaperengine's `--silent` or `--volume N`, never

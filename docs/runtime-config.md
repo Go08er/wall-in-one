@@ -14,9 +14,10 @@ everything the ones before it do:
 
 - 5 has `settings.stop_animations_on_battery = true`, so an older service can't
   silently ignore it;
-- 6 has a Wallpaper Engine preset (see below, after the entry fields);
-- 7 has a renderer dial off its default
-  ([renderer dials](#renderer-dials-schema-7));
+- 6 has a Wallpaper Engine preset, or a scene's own properties (see below,
+  after the entry fields);
+- 7 has a global renderer dial off its default, or a wallpaper's own dials,
+  whatever their values ([renderer dials](#renderer-dials-schema-7));
 - 8 has a playlist that plays nothing, or allows web wallpapers
   ([nothing to play](#nothing-to-play-schema-8)).
 

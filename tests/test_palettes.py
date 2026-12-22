@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -162,9 +163,9 @@ def test_a_variant_with_no_recognised_keys_is_rejected() -> None:
         palettes.parse_document(json.dumps({"dark": {"nope": "#ffffff"}, "light": _VARIANT}))
 
 
-def test_a_missing_variant_is_rejected() -> None:
-    with pytest.raises(PaletteError):
-        palettes.parse_document(json.dumps({"dark": _VARIANT}))
+def test_a_missing_dark_variant_is_rejected() -> None:
+    with pytest.raises(PaletteError, match="missing a 'dark' object"):
+        palettes.parse_document(json.dumps({"light": _VARIANT}))
 
 
 # -- discovery -----------------------------------------------------------
@@ -737,15 +738,58 @@ def test_a_failed_link_names_the_temporary_file_never_its_descriptor(
 def _format_2() -> dict[str, Any]:
     """`_document` as Noctalia 5.8 spells it: other names, a version, and no shadow."""
     variant = {
-        palettes._FORMAT_2_KEYS[key]: value
-        for key, value in _VARIANT.items()
-        if key in palettes._FORMAT_2_KEYS
-    }
-    variant["terminal"] = {
-        palettes._FORMAT_2_TERMINAL_KEYS.get(key, key): value
-        for key, value in _VARIANT["terminal"].items()
+        "primary": "#1E9177",
+        "on_primary": "#B8C8C4",
+        "secondary": "#167A63",
+        "on_secondary": "#B8C8C4",
+        "tertiary": "#26A589",
+        "on_tertiary": "#B8C8C4",
+        "error": "#933636",
+        "on_error": "#B8C8C4",
+        "surface": "#081512",
+        "on_surface": "#A6B5B1",
+        "surface_container": "#0F251F",
+        "on_surface_variant": "#99A8A4",
+        "outline_variant": "#1B6352",
+        "hover": "#26A589",
+        "on_hover": "#B8C8C4",
+        "terminal": {
+            "foreground": "#dadada",
+            "background": "#141b1e",
+            "cursor": "#dadada",
+            "cursor_text": "#141b1e",
+            "selection_fg": "#dadada",
+            "selection_bg": "#141b1e",
+            "normal": _VARIANT["terminal"]["normal"],
+            "bright": _VARIANT["terminal"]["bright"],
+        },
     }
     return {"version": 2, "base": "Osaka jade", "dark": variant, "light": dict(variant)}
+
+
+@pytest.mark.parametrize("document", [_document, _format_2])
+def test_a_palette_without_a_light_variant_is_dark_in_both(
+    document: Callable[[], dict[str, Any]], directories: tuple[Path, Path]
+) -> None:
+    custom, community = directories
+    dark_only = document()
+    del dark_only["light"]
+
+    pair = palettes.parse_document(json.dumps(dark_only))
+    assert pair.light.colours == pair.dark.colours
+    assert pair.dark["primary"].hex == "#1e9177"
+
+    entry = palettes.load_entry(_write(community / "Night.json", dark_only), Origin.COMMUNITY)
+    palettes.duplicate(
+        entry, "Mine", overrides={"light": {"mSurface": "#ffffff"}}, directory=custom
+    )
+    written = json.loads((custom / "Mine.json").read_text(encoding="utf-8"))
+    assert written["light"] == written["dark"] | {"mSurface": "#ffffff"}
+
+
+def test_a_format_2_palette_without_colours_is_refused() -> None:
+    with pytest.raises(palettes.PaletteError, match="dark variant defines no recognised colours"):
+        palettes.parse_document(json.dumps({"version": 2, "dark": {}, "light": {}}))
 
 
 def test_a_format_2_palette_reads_like_the_same_palette_in_format_1(tmp_path: Path) -> None:

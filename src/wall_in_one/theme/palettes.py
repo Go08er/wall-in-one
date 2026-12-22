@@ -322,22 +322,33 @@ def _renamed(raw: Mapping[str, object], names: Mapping[str, str]) -> dict[str, o
 
 
 def _in_format_1(document: dict[str, object]) -> dict[str, object]:
-    """``document`` under format 1's names, whichever format it came in."""
+    """``document`` under format 1's names, whichever format it came in.
+
+    Without a light variant, the dark one is both, as in Noctalia.
+    """
     version = document.get("version", 1)
-    if version == 1:
-        return document
-    if version != 2:
+    if version not in (1, 2):
         raise PaletteError(f"palette format {version} is not one this app knows")
-    result = {key: value for key, value in document.items() if key != "version"}
-    for mode in ("dark", "light"):
-        raw = result.get(mode)
-        if isinstance(raw, dict):
-            variant = _renamed(raw, _FORMAT_2_KEYS) | {"mShadow": "#000000"}
-            terminal = variant.get("terminal")
-            if isinstance(terminal, dict):
-                variant["terminal"] = _renamed(terminal, _FORMAT_2_TERMINAL_KEYS)
-            result[mode] = variant
+    result = dict(document)
+    if version == 2:
+        del result["version"]
+        for mode in ("dark", "light"):
+            raw = result.get(mode)
+            if isinstance(raw, dict):
+                result[mode] = _variant_in_format_1(raw)
+    if not isinstance(result.get("light"), dict) and "dark" in result:
+        result["light"] = result["dark"]
     return result
+
+
+def _variant_in_format_1(raw: Mapping[str, object]) -> dict[str, object]:
+    variant = _renamed(raw, _FORMAT_2_KEYS)
+    if not _CORE_MAPPING.keys().isdisjoint(variant):
+        variant["mShadow"] = "#000000"
+    terminal = variant.get("terminal")
+    if isinstance(terminal, dict):
+        variant["terminal"] = _renamed(terminal, _FORMAT_2_TERMINAL_KEYS)
+    return variant
 
 
 def pair_from_mapping(decoded: Mapping[str, object]) -> PalettePair:

@@ -6,6 +6,7 @@ use std::io::BufReader;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,12 +15,15 @@ use std::time::{Duration, Instant, SystemTime};
 use wall_in_one_service::config::{Config, ConfigError, overrides_path};
 use wall_in_one_service::power::PowerObserver;
 use wall_in_one_service::protocol::{Request, Response, read_request_until, write_response_until};
-use wall_in_one_service::renderer::{NO_USABLE_OUTPUTS, SystemDriver, connect_until};
+use wall_in_one_service::renderer::{
+    NO_USABLE_OUTPUTS, SystemDriver, connect_until, stop_group_with_grace,
+};
 use wall_in_one_service::runtime::Runtime;
 
 static TERMINATE: AtomicBool = AtomicBool::new(false);
 const STARTUP_RETRY_WINDOW: Duration = Duration::from_secs(8);
 const STARTUP_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+const SAVE_STOP_GRACE: Duration = Duration::from_millis(250);
 // sysexits.h's EX_CONFIG.  The packaged unit names this in
 // RestartPreventExitStatus so a present incompatible or malformed runtime
 // document stops once instead of consuming its restart burst.  Failures after
@@ -119,6 +123,7 @@ impl FailureSave {
             .arg("--sync-runtime-health")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
+            .process_group(0)
             .spawn()
         {
             Ok(child) => self.running = Some(child),
@@ -126,6 +131,15 @@ impl FailureSave {
                 "wall-in-one-service: cannot run {} to save which wallpapers failed: {error}",
                 self.app.display()
             ),
+        }
+    }
+}
+
+impl Drop for FailureSave {
+    /// A save still running would ask whichever service comes next.
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.running {
+            stop_group_with_grace(child, SAVE_STOP_GRACE);
         }
     }
 }
@@ -618,6 +632,9 @@ fn run() -> Result<(), ServiceError> {
     runtime.observe_power(power.synchronize(runtime.battery_policy_enabled()));
     let mut startup_retry = initial_apply(&mut runtime, Instant::now());
     release_startup_allocator_slack();
+    // The app saves for the service on the usual paths, and only for that one.
+    let usual = defaults();
+    let saves = options.socket == usual.socket && options.config == usual.config;
     // Every package installs the two programs side by side.
     let mut failure_save = FailureSave::new(
         env::current_exe()
@@ -666,10 +683,11 @@ fn run() -> Result<(), ServiceError> {
         runtime.observe_power(power.synchronize(runtime.battery_policy_enabled()));
         runtime.tick(Local::now().naive_local(), now);
         retry_initial_apply(&mut startup_retry, &mut runtime, now)?;
-        failure_save.poll(runtime.take_new_taboo());
+        failure_save.poll(runtime.take_new_taboo() && saves);
         thread::sleep(Duration::from_millis(25));
     }
     runtime.shutdown();
+    drop(failure_save);
     drop(socket);
     Ok(())
 }
@@ -752,7 +770,17 @@ mod tests {
         poll_until(&mut save, &|save| save.running.is_none());
         assert_eq!(runs(), one.repeat(2));
 
+        // One still running when the service ends goes with it.
+        fs::remove_file(root.join("finish")).unwrap();
+        save.poll(true);
+        poll_until(&mut save, &|_| runs() == one.repeat(3));
+        let running = save.running.as_ref().unwrap().id() as i32;
+        let app = std::mem::take(&mut save.app);
+        drop(save);
+        assert_eq!(unsafe { libc::kill(-running, 0) }, -1);
+
         // An app that isn't there is said, and the next failure tries again.
+        let mut save = FailureSave::new(app);
         save.app = root.join("missing");
         save.poll(true);
         assert!(save.running.is_none() && !save.wanted);

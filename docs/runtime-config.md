@@ -820,7 +820,9 @@ The service runs that command, the `wall-in-one` in its own folder, when it
 marks an entry taboo. It never waits for it, since the command asks the service
 for its status. One runs at a time, and a failure found meanwhile gets its own
 run after it. A run that fails is not repeated: the next failure, or the stop,
-saves what is still unsaved. Its stderr goes to the service's journal. The
+saves what is still unsaved. One still going when the service ends is ended too.
+A service started with another `--socket` or `--config` than the usual ones runs
+none, since the command asks the service on the usual ones. Its stderr goes to the service's journal. The
 unit's final no-reload sync at stop is bounded by GNU `timeout` to two seconds.
 
 Up to 0.4.2 a timer, `wall-in-one-health-sync.timer`, ran the command 30 seconds

@@ -737,10 +737,12 @@ mod tests {
     fn each_new_failure_is_saved_once_and_one_save_runs_at_a_time() {
         let root = directory("failure-save");
         let app = root.join("wall-in-one");
+        // It waits without a child: one that is killed stays in the group until
+        // process 1 collects it, and a container's may never do that.
         fs::write(
             &app,
             "#!/bin/sh\nhere=${0%/*}\necho \"$@\" >> $here/runs\n\
-             while [ ! -e $here/finish ]; do sleep 0.01; done\n",
+             while [ ! -e $here/finish ]; do :; done\n",
         )
         .unwrap();
         fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
@@ -819,6 +821,10 @@ mod tests {
         let root = directory("stale-replacement");
         let socket = root.join("runtime.sock");
         drop(UnixListener::bind(&socket).unwrap());
+        // A process another test is just starting may still hold the listener.
+        while UnixStream::connect(&socket).is_ok() {
+            thread::sleep(Duration::from_millis(1));
+        }
         let result = clear_stale_socket_with_hook(&socket, || {
             fs::remove_file(&socket).unwrap();
             fs::write(&socket, b"replacement").unwrap();

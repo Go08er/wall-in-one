@@ -238,8 +238,11 @@ pub fn mpv_folder() -> Option<PathBuf> {
             .map(PathBuf::from)
     };
     folder("MPV_HOME").or_else(|| {
-        let config = folder("XDG_CONFIG_HOME").or_else(|| Some(folder("HOME")?.join(".config")))?;
-        Some(config.join("mpv"))
+        let home = folder("HOME");
+        let config = folder("XDG_CONFIG_HOME").or_else(|| Some(home.as_ref()?.join(".config")))?;
+        let new = config.join("mpv");
+        let old = home.map(|home| home.join(".mpv"));
+        old.filter(|old| !new.exists() && old.exists()).or(Some(new))
     })
 }
 

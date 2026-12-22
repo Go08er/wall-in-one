@@ -787,9 +787,10 @@ def test_a_palette_without_a_light_variant_is_dark_in_both(
     assert written["light"] == written["dark"] | {"mSurface": "#ffffff"}
 
 
-def test_a_format_2_palette_without_colours_is_refused() -> None:
+@pytest.mark.parametrize("dark", [{}, {"primary": None}])
+def test_a_format_2_palette_without_colours_is_refused(dark: dict[str, object]) -> None:
     with pytest.raises(palettes.PaletteError, match="dark variant defines no recognised colours"):
-        palettes.parse_document(json.dumps({"version": 2, "dark": {}, "light": {}}))
+        palettes.parse_document(json.dumps({"version": 2, "dark": dark, "light": {}}))
 
 
 def test_a_format_2_palette_reads_like_the_same_palette_in_format_1(tmp_path: Path) -> None:

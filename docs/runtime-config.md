@@ -275,12 +275,18 @@ without a renderer hand-over. Muted, a video plays without its sound track
 (`aid=no`): mpv times a video by its sound, silent or not, so an output that
 stops would freeze it. With sound on, the service asks mpv four times a second
 where the sound is, and takes the track away once it has stood still for 1.5
-seconds. That is under the two seconds without a frame after which mpvpaper
-takes a video for covered, so `video_when_hidden = "stop"` doesn't start it
-over. `video_muted` stays as it is. The track, the volume and pause are also in
-a small file beside mpv's socket which mpv includes: with `"stop"`, mpvpaper
-ends mpv while a window covers the video and later starts it from its first
-command line, and the file brings it up to date.
+seconds. A video that starts over in that time, as a very short one does, has
+not stood still. 1.5 seconds is under the two seconds without a frame after
+which mpvpaper takes a video for covered, so `video_when_hidden = "stop"`
+doesn't start it over. `video_muted` stays as it is. The track, the volume and
+pause are also in a small file beside mpv's socket which mpv includes: with
+`"stop"`, mpvpaper ends mpv while a window covers the video and later starts it
+from its first command line, and the file brings it up to date.
+
+With `"pause"`, mpvpaper plays a video again when the window goes away, also one
+paused by hand meanwhile. mpv tells the service so, which pauses it again within
+a few frames; it is mute while it is paused. For this and for the sound, the
+service keeps one connection to each mpv, and never waits for an answer on it.
 
 A scene's sound is its own, `scene_muted` and
 `scene_volume` (linux-wallpaperengine's `--silent` or `--volume N`, never

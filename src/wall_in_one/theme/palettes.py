@@ -343,7 +343,7 @@ def _in_format_1(document: dict[str, object]) -> dict[str, object]:
 
 def _variant_in_format_1(raw: Mapping[str, object]) -> dict[str, object]:
     variant = _renamed(raw, _FORMAT_2_KEYS)
-    if not _CORE_MAPPING.keys().isdisjoint(variant):
+    if any(variant.get(key) is not None for key in _CORE_MAPPING):
         variant["mShadow"] = "#000000"
     terminal = variant.get("terminal")
     if isinstance(terminal, dict):

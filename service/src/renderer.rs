@@ -43,17 +43,14 @@ const IPC_WAIT_SLICE: Duration = Duration::from_millis(20);
 /// wallpaper for covered and starts mpv over.
 const SOUND_CHECK: Duration = Duration::from_millis(250);
 const SOUND_STALL: Duration = Duration::from_millis(1500);
-/// How long a new video may take to show its first picture.
-const FIRST_PICTURE: Duration = Duration::from_secs(5);
-/// How often a video is looked at that is paused, plays on without its sound,
-/// or did not answer in time.
+/// How often a video that plays on without its sound is looked at.
 const SLOW_CHECK: Duration = Duration::from_secs(1);
-/// How long looking at all the videos may hold the service up at a time.
-const CHECK_LIMIT: Duration = Duration::from_millis(100);
-/// Where a video's sound and picture are; empty while it is paused or has no
-/// sound track. mpv may not know where the sound is, as when an output stopped
-/// just as the video went back to its start.
-const SOUND_CLOCK: &str = "${?current-tracks/audio/id:${!pause==yes:${=audio-pts} ${=time-pos}}}";
+/// Where a video's sound and picture are; empty while there is no sound track
+/// or picture yet, and while it is paused or waits for its file. mpv may not
+/// know where the sound is, as when an output stopped just as the video went
+/// back to its start.
+const SOUND_CLOCK: &str = "${?current-tracks/audio/id:${?vo-configured==yes:${!pause==yes:\
+                           ${!paused-for-cache==yes:${=audio-pts:missing} ${=time-pos:missing}}}}}";
 
 /// Set by the service's SIGTERM/SIGINT handler (one atomic store, so it is
 /// async-signal-safe). An mpv IPC exchange in progress gives up at its next
@@ -617,10 +614,109 @@ pub struct Mpvpaper {
     volume: u8,
     /// The sound output stopped, so this video plays without it.
     silenced: bool,
+    when_hidden: VideoWhenHidden,
+    watch: Option<Watch>,
+    /// When to open the next `watch`.
+    next_watch: Instant,
+}
+
+/// A standing connection to a video's mpv, for looking after it without ever
+/// waiting for it: what mpv says is read once it is there.
+struct Watch {
+    stream: UnixStream,
+    heard: Vec<u8>,
     /// The last `SOUND_CLOCK`, and when it was first read.
     sound: Option<(String, Instant)>,
-    when_hidden: VideoWhenHidden,
-    next_check: Instant,
+    /// mpv has yet to answer `SOUND_CLOCK`.
+    asked: bool,
+    next_ask: Instant,
+}
+
+impl Watch {
+    fn open(socket: &Path, now: Instant) -> std::io::Result<Self> {
+        // A socket on this machine connects at once or not at all.
+        let deadline = Instant::now() + Duration::from_millis(1);
+        let stream = connect_until(socket, deadline, &IPC_ABANDONED)?;
+        stream.set_nonblocking(true)?;
+        let mut watch = Self {
+            stream,
+            heard: Vec::new(),
+            sound: None,
+            asked: false,
+            next_ask: now,
+        };
+        watch.send(json!(["observe_property", 1, "pause"]))?;
+        Ok(watch)
+    }
+
+    fn send(&mut self, command: serde_json::Value) -> std::io::Result<()> {
+        let request = format!("{}\n", json!({"command": command}));
+        self.stream.write_all(request.as_bytes())
+    }
+
+    /// The next event or answer, if there is one.
+    fn next(&mut self) -> std::io::Result<Option<serde_json::Value>> {
+        let mut chunk = [0_u8; 4096];
+        loop {
+            if let Some(end) = self.heard.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = self.heard.drain(..=end).collect();
+                return Ok(Some(serde_json::from_slice(&line)?));
+            }
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                Ok(count) => self.heard.extend_from_slice(&chunk[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Pauses the video again when something else plays it. It is mute once it
+    /// is paused, so nothing is heard of it until then.
+    fn keep_paused(&mut self) -> std::io::Result<()> {
+        while let Some(said) = self.next()? {
+            if said["name"] == "pause" {
+                let option = if said["data"] == true {
+                    "mute"
+                } else {
+                    "pause"
+                };
+                self.send(json!(["set", option, "yes"]))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether sound and picture have stood still for `SOUND_STALL`.
+    fn sound_stopped(&mut self, now: Instant, silenced: bool) -> std::io::Result<bool> {
+        while let Some(said) = self.next()? {
+            if said["event"] == "playback-restart" {
+                // It moves: a short video may be back at the same place at
+                // every look.
+                self.sound = None;
+            } else if let Some(clock) = said["data"].as_str() {
+                self.asked = false;
+                match &self.sound {
+                    Some((seen, since)) if seen == clock => {
+                        if now >= *since + SOUND_STALL {
+                            self.sound = None;
+                            return Ok(true);
+                        }
+                        // At every poll now, to know it in time.
+                        self.next_ask = now;
+                    }
+                    _ => self.sound = (!clock.is_empty()).then(|| (clock.to_string(), now)),
+                }
+            }
+        }
+        if now >= self.next_ask && !self.asked {
+            self.send(json!(["expand-text", SOUND_CLOCK]))?;
+            self.asked = true;
+            self.next_ask = now + if silenced { SLOW_CHECK } else { SOUND_CHECK };
+        }
+        Ok(false)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -647,23 +743,29 @@ impl Mpvpaper {
             muted: true,
             volume: 0,
             silenced: false,
-            sound: None,
             when_hidden: VideoWhenHidden::Play,
-            next_check: Instant::now(),
+            watch: None,
+            next_watch: Instant::now(),
         }
     }
 
     /// What mpv plays with now, of what can change while it plays. A muted
     /// video has no sound track: mpv times a video by its sound, silent or
     /// not, and would wait for an output that stopped. The volume is first:
-    /// sound that comes on must not start at the old one.
-    fn live_options(&self) -> [(&'static str, String); 3] {
+    /// sound that comes on must not start at the old one. A paused video is
+    /// mute too (`Watch::keep_paused`).
+    fn live_options(&self) -> [(&'static str, String); 4] {
         let silent = self.muted || self.silenced;
-        let paused = self.pause_transport == PauseTransport::Ipc;
+        let paused = if self.pause_transport == PauseTransport::Ipc {
+            "yes"
+        } else {
+            "no"
+        };
         [
             ("volume", self.volume.to_string()),
             ("aid", if silent { "no" } else { "auto" }.into()),
-            ("pause", if paused { "yes" } else { "no" }.into()),
+            ("mute", paused.into()),
+            ("pause", paused.into()),
         ]
     }
 
@@ -698,35 +800,28 @@ impl Mpvpaper {
     /// Brings mpv up to date with the named `live_options`. When nothing
     /// listens on its socket, mpvpaper has put mpv away; the next one reads
     /// the file, which it does once more after its socket is up.
-    fn update(&self, names: &[&str], limit: Duration) -> Result<(), String> {
+    fn update(&self, names: &[&str]) -> Result<(), String> {
         self.remember()?;
+        let Some(path) = &self.socket else {
+            return Err("mpvpaper IPC socket is not configured".into());
+        };
         for (name, value) in self.live_options() {
             if names.contains(&name) {
-                self.ask(json!(["set", name, value]), limit)?;
+                let deadline = Instant::now() + IPC_DEADLINE;
+                mpv_ipc(path, &json!(["set", name, value]), deadline, &IPC_ABANDONED)?;
             }
         }
         Ok(())
     }
 
-    fn ask(
-        &self,
-        command: serde_json::Value,
-        limit: Duration,
-    ) -> Result<Option<serde_json::Value>, String> {
-        let Some(path) = &self.socket else {
-            return Err("mpvpaper IPC socket is not configured".into());
-        };
-        mpv_ipc(path, &command, Instant::now() + limit, &IPC_ABANDONED)
-    }
-
     /// What was seen of the video no longer counts: its sound or pause changes.
     fn look_anew(&mut self) {
-        self.sound = None;
-        self.next_check = Instant::now();
+        self.watch = None;
+        self.next_watch = Instant::now();
     }
 
-    /// Looks after a playing or paused video, now and then. Returns whether its
-    /// sound output was just found stopped. `limit` is for each answer.
+    /// Looks after a playing or paused video, at every poll. Returns whether
+    /// its sound output was just found stopped.
     ///
     /// A sound output that stops taking sound (a Bluetooth headset busy with
     /// another device) freezes the picture too. Once both have stood still for
@@ -734,50 +829,39 @@ impl Mpvpaper {
     /// next video, or turning the sound off and on, tries the output again.
     ///
     /// A video paused while it is covered is played again by mpvpaper's
-    /// `--auto-pause` once it is uncovered, so the pause is set again.
-    fn look_after(&mut self, now: Instant, limit: Duration) -> bool {
+    /// `--auto-pause` once it is uncovered, so the pause is set again then.
+    fn look_after(&mut self, now: Instant) -> bool {
         let paused = self.pause_transport == PauseTransport::Ipc
             && self.when_hidden == VideoWhenHidden::Pause;
         let sounding = self.pause_transport == PauseTransport::None && !self.muted;
-        if now < self.next_check || !(paused || sounding) {
+        if !(paused || sounding) {
             return false;
         }
-        self.next_check = now + SLOW_CHECK;
-        if paused {
-            let _ = self.ask(json!(["set", "pause", "yes"]), limit);
-            return false;
+        if self.watch.is_none() && now >= self.next_watch {
+            self.next_watch = now + SOUND_CHECK;
+            let socket = self.socket.as_deref();
+            self.watch = socket.and_then(|socket| Watch::open(socket, now).ok());
         }
-        let Ok(clock) = self.ask(json!(["expand-text", SOUND_CLOCK]), limit) else {
+        let Some(watch) = &mut self.watch else {
             return false;
         };
-        let clock = clock
-            .and_then(|clock| clock.as_str().map(str::to_string))
-            .filter(|clock| !clock.is_empty());
-        match (&self.sound, clock) {
-            (Some((seen, since)), Some(clock)) if *seen == clock => {
-                if now < *since + SOUND_STALL {
-                    // At every poll now: a short video may be back at the same
-                    // place each `SOUND_CHECK`.
-                    self.next_check = now;
-                    return false;
-                }
-                // Asked again at the next look if mpv doesn't answer this.
+        let stopped = if paused {
+            watch.keep_paused().map(|()| false)
+        } else {
+            watch.sound_stopped(now, self.silenced)
+        };
+        match stopped {
+            Ok(false) => false,
+            Ok(true) => {
+                // Found and sent once more if mpv doesn't do this.
+                let _ = watch.send(json!(["set", "aid", "no"]));
                 let found = !std::mem::replace(&mut self.silenced, true);
-                let _ = self.update(&["aid"], limit);
+                let _ = self.remember();
                 found
             }
-            (_, clock) => {
-                if !self.silenced {
-                    self.next_check = now + SOUND_CHECK;
-                }
-                // Until its first picture, mpv doesn't know where a video's
-                // sound is either. `--auto-stop` doesn't wait for that picture.
-                let first = self.started.filter(|_| {
-                    self.when_hidden != VideoWhenHidden::Stop
-                        && clock.as_ref().is_some_and(|clock| clock.starts_with('('))
-                });
-                let since = first.map_or(now, |started| now.max(started + FIRST_PICTURE));
-                self.sound = clock.map(|clock| (clock, since));
+            Err(_) => {
+                // mpvpaper has put mpv away, or it ended.
+                self.watch = None;
                 false
             }
         }
@@ -970,6 +1054,7 @@ impl VideoRenderer for Mpvpaper {
             stop_group(&mut child);
         }
         self.pause_transport = PauseTransport::None;
+        self.watch = None;
         if let Some(diagnostics) = self.diagnostics.take() {
             let _ = diagnostics.finish();
         }
@@ -985,7 +1070,7 @@ impl VideoRenderer for Mpvpaper {
                 return Ok(());
             }
             self.pause_transport = PauseTransport::Ipc;
-            match self.update(&["pause"], IPC_DEADLINE) {
+            match self.update(&["pause"]) {
                 Ok(()) => Ok(()),
                 Err(ipc_error) => {
                     self.pause_transport = PauseTransport::None;
@@ -1013,8 +1098,12 @@ impl VideoRenderer for Mpvpaper {
                     // disappears after an IPC pause, fail instead of claiming
                     // playback resumed while frames remain frozen.
                     self.pause_transport = PauseTransport::None;
-                    self.update(&["pause"], IPC_DEADLINE)
-                        .inspect_err(|_| self.pause_transport = PauseTransport::Ipc)
+                    let resumed = self.update(&["mute", "pause"]);
+                    if resumed.is_err() {
+                        self.pause_transport = PauseTransport::Ipc;
+                        let _ = self.remember();
+                    }
+                    resumed
                 }
             }
         }
@@ -1024,7 +1113,7 @@ impl VideoRenderer for Mpvpaper {
         self.volume = volume;
         self.silenced &= !muted;
         self.look_anew();
-        self.update(&["volume", "aid"], IPC_DEADLINE).is_ok()
+        self.update(&["volume", "aid"]).is_ok()
     }
 }
 
@@ -2032,7 +2121,6 @@ impl WallpaperDriver for SystemDriver {
     fn poll_failures(&mut self) -> Vec<RendererFailure> {
         let mut failures = Vec::new();
         let mut exited_videos = Vec::new();
-        let checks = Instant::now();
         for (key, active) in &mut self.videos {
             let started = active.renderer.started;
             match active.renderer.take_exit() {
@@ -2046,10 +2134,7 @@ impl WallpaperDriver for SystemDriver {
                     ));
                 }
                 Ok(None) => {
-                    // A video there is no time left for has its turn at the
-                    // next poll: one that didn't answer waits longer.
-                    let left = CHECK_LIMIT.saturating_sub(checks.elapsed());
-                    if !left.is_zero() && active.renderer.look_after(Instant::now(), left) {
+                    if active.renderer.look_after(Instant::now()) {
                         eprintln!(
                             "wall-in-one-service: the sound output stopped; \"{}\" plays on without sound",
                             active.entry.id
@@ -2638,7 +2723,7 @@ palette = { kind = "keep" }
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
             let started = Instant::now();
-            let result = renderer.update(&["pause"], IPC_DEADLINE);
+            let result = renderer.update(&["pause"]);
             sender.send((result, started.elapsed())).unwrap();
             renderer
         });
@@ -2657,68 +2742,111 @@ palette = { kind = "keep" }
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// Plays mpv: answers each `expand-text` with the next of `clocks` and
-    /// anything else with success, and returns those `others` requests.
-    fn fake_mpv(socket: &Path, clocks: &[&str], others: usize) -> thread::JoinHandle<Vec<String>> {
-        let listener = UnixListener::bind(socket).unwrap();
-        let mut clocks: Vec<String> = clocks.iter().rev().map(|c| c.to_string()).collect();
-        thread::spawn(move || {
-            let mut requests = Vec::new();
-            while !clocks.is_empty() || requests.len() < others {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut request = String::new();
-                BufReader::new(stream.try_clone().unwrap())
-                    .read_line(&mut request)
-                    .unwrap();
-                let mut data = json!(null);
-                if request.contains("expand-text") {
-                    data = json!(clocks.pop().unwrap());
-                } else {
-                    requests.push(request.trim().to_string());
-                }
-                writeln!(stream, "{}", json!({"data": data, "error": "success"})).unwrap();
-            }
-            requests
-        })
+    /// Plays mpv for the standing connection, in the test's own time.
+    struct FakeMpv {
+        listener: UnixListener,
+        stream: Option<UnixStream>,
     }
 
-    /// Looks every 250 ms at a video whose mpv shows these `clocks`, and
-    /// returns the look that found its sound output stopped.
-    fn found_stopped(renderer: &mut Mpvpaper, socket: &Path, clocks: &[&str]) -> Option<usize> {
-        let _ = fs::remove_file(socket);
-        let mpv = fake_mpv(socket, clocks, 1);
-        let start = renderer.next_check;
-        let found = (0..clocks.len())
-            .position(|look| renderer.look_after(start + SOUND_CHECK * look as u32, SLOW_CHECK));
-        if found.is_some() {
-            assert_eq!(mpv.join().unwrap(), [r#"{"command":["set","aid","no"]}"#]);
+    impl FakeMpv {
+        fn new(socket: &Path) -> Self {
+            let listener = UnixListener::bind(socket).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            Self {
+                listener,
+                stream: None,
+            }
         }
-        found
+
+        /// What it was asked since, on its newest connection.
+        fn asked(&mut self) -> String {
+            while let Ok((stream, _)) = self.listener.accept() {
+                stream.set_nonblocking(true).unwrap();
+                self.stream = Some(stream);
+            }
+            let mut asked = Vec::new();
+            if let Some(stream) = &mut self.stream {
+                let _ = stream.read_to_end(&mut asked);
+            }
+            String::from_utf8(asked).unwrap()
+        }
+
+        fn say(&mut self, what: serde_json::Value) {
+            writeln!(self.stream.as_mut().unwrap(), "{what}").unwrap();
+        }
+    }
+
+    const OBSERVE: &str = "{\"command\":[\"observe_property\",1,\"pause\"]}\n";
+    const SOUND_OFF: &str = "{\"command\":[\"set\",\"aid\",\"no\"]}\n";
+    const POLL: Duration = Duration::from_millis(25);
+
+    fn sounding(socket: &Path) -> Mpvpaper {
+        let mut renderer = Mpvpaper::new();
+        renderer.socket = Some(socket.to_path_buf());
+        renderer.muted = false;
+        renderer
+    }
+
+    /// Polls `renderer` from `now` on. Its mpv says `clocks`, one for each time
+    /// it is asked, with an `event` before each. Returns how long it took to
+    /// find the sound output stopped.
+    fn stopped_after(
+        renderer: &mut Mpvpaper,
+        mpv: &mut FakeMpv,
+        mut now: Instant,
+        clocks: impl IntoIterator<Item = &'static str>,
+        event: Option<&str>,
+    ) -> Option<Duration> {
+        let start = now;
+        let mut clocks = clocks.into_iter();
+        loop {
+            if renderer.look_after(now) {
+                assert!(mpv.asked().ends_with(SOUND_OFF));
+                return Some(now - start);
+            }
+            if mpv.asked().contains("expand-text") {
+                if let Some(event) = event {
+                    mpv.say(json!({"event": event}));
+                }
+                mpv.say(json!({"data": clocks.next()?, "request_id": 0, "error": "success"}));
+            }
+            now += POLL;
+        }
     }
 
     #[test]
     fn a_video_plays_on_without_a_sound_output_that_stopped() {
         let (root, socket) = scratch_socket("mpv-sound");
-        let mut renderer = Mpvpaper::new();
-        renderer.socket = Some(socket.clone());
-        renderer.muted = false;
+        let mut renderer = sounding(&socket);
+        let mut mpv = FakeMpv::new(&socket);
         // Playing, paused, playing, then stopped for good.
-        let mut clocks = vec!["0.5 0.6", "", "0.7 0.8"];
-        clocks.extend(["0.9 1.0"; 7]);
-        assert_eq!(found_stopped(&mut renderer, &socket, &clocks), Some(9));
+        let clocks = ["0.5 0.6", "", "0.7 0.8"].into_iter();
+        let start = renderer.next_watch;
+        let found = stopped_after(
+            &mut renderer,
+            &mut mpv,
+            start,
+            clocks.chain(std::iter::repeat("0.9 1.0")),
+            None,
+        );
+        let known = (SOUND_CHECK + POLL) * 3 + POLL + SOUND_STALL;
+        assert!(
+            found.is_some_and(|found| found <= known + POLL * 2),
+            "{found:?}"
+        );
         let kept = || fs::read_to_string(live_file(&socket)).unwrap();
-        assert_eq!(kept(), "volume=0\naid=no\npause=no\n");
+        assert_eq!(kept(), "volume=0\naid=no\nmute=no\npause=no\n");
 
         // Another volume leaves the sound off. Off and on tries it again. No
         // mpv listens now, as while the wallpaper is covered: the next one
         // reads the file.
+        drop(mpv);
         assert!(renderer.set_volume(false, 40));
-        assert_eq!(kept(), "volume=40\naid=no\npause=no\n");
+        assert_eq!(kept(), "volume=40\naid=no\nmute=no\npause=no\n");
         assert!(renderer.set_volume(true, 40) && renderer.set_volume(false, 40));
-        assert_eq!(kept(), "volume=40\naid=auto\npause=no\n");
+        assert_eq!(kept(), "volume=40\naid=auto\nmute=no\npause=no\n");
         renderer.set_paused(true).unwrap();
-        assert_eq!(kept(), "volume=40\naid=auto\npause=yes\n");
-        assert!(!renderer.look_after(renderer.next_check, SLOW_CHECK));
+        assert_eq!(kept(), "volume=40\naid=auto\nmute=yes\npause=yes\n");
 
         renderer.stop();
         assert!(!live_file(&socket).exists());
@@ -2726,57 +2854,98 @@ palette = { kind = "keep" }
     }
 
     #[test]
-    fn a_sound_output_that_stops_as_the_video_starts_over_is_found_too() {
+    fn a_short_video_that_starts_over_has_not_stopped() {
         let (root, socket) = scratch_socket("mpv-sound-loop");
-        let mut renderer = Mpvpaper::new();
-        renderer.socket = Some(socket.clone());
-        renderer.muted = false;
-        // mpv doesn't know where the sound is, then or before the first picture.
-        let clocks = ["(unavailable) 0.000000"; 27];
-        assert_eq!(found_stopped(&mut renderer, &socket, &clocks[..7]), Some(6));
-
-        renderer.set_volume(true, 0);
-        renderer.set_volume(false, 0);
-        renderer.next_check = Instant::now();
-        renderer.started = Some(renderer.next_check);
-        assert_eq!(found_stopped(&mut renderer, &socket, &clocks), Some(26));
+        // Where mpv is each time it is asked, for a video of 80 ms, and for one
+        // whose output stopped just as it started over.
+        let clocks = || std::iter::repeat_n("missing 0.000000", 100);
+        for (event, stops) in [(Some("playback-restart"), false), (Some("seek"), true)] {
+            let _ = fs::remove_file(&socket);
+            let mut renderer = sounding(&socket);
+            let mut mpv = FakeMpv::new(&socket);
+            let start = renderer.next_watch;
+            let found = stopped_after(&mut renderer, &mut mpv, start, clocks(), event);
+            assert_eq!(found.is_some(), stops, "{event:?}: {found:?}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_pause_gives_the_sound_output_its_time_again() {
         let (root, socket) = scratch_socket("mpv-sound-pause");
-        let mut renderer = Mpvpaper::new();
-        renderer.socket = Some(socket.clone());
-        renderer.muted = false;
-        let start = renderer.next_check;
-        let mpv = fake_mpv(&socket, &["0.9 1.0"; 2], 2);
-        assert!(!renderer.look_after(start, SLOW_CHECK));
-        renderer.set_paused(true).unwrap();
-        renderer.set_paused(false).unwrap();
-        assert!(!renderer.look_after(start + SOUND_STALL * 2, SLOW_CHECK));
-        mpv.join().unwrap();
+        let mut renderer = sounding(&socket);
+        let mut mpv = FakeMpv::new(&socket);
+        let start = renderer.next_watch;
+        let clocks = || std::iter::repeat_n("0.9 1.0", 10);
+        assert!(stopped_after(&mut renderer, &mut mpv, start, clocks(), None).is_none());
+        renderer.look_anew();
+        let later = renderer.next_watch + SOUND_STALL * 2;
+        assert!(stopped_after(&mut renderer, &mut mpv, later, clocks(), None).is_none());
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn sound_comes_on_at_its_new_volume_and_a_pause_outlasts_a_cover() {
-        let (root, socket) = scratch_socket("mpv-order");
-        let mut renderer = Mpvpaper::new();
-        renderer.socket = Some(socket.clone());
+    fn a_paused_video_stays_paused_and_silent() {
+        let (root, socket) = scratch_socket("mpv-paused");
+        let mut renderer = sounding(&socket);
         renderer.when_hidden = VideoWhenHidden::Pause;
-        let mpv = fake_mpv(&socket, &[], 4);
+        renderer.pause_transport = PauseTransport::Ipc;
+        let mut mpv = FakeMpv::new(&socket);
+        let now = renderer.next_watch;
+        let paused = |paused: bool| json!({"event": "property-change", "id": 1, "name": "pause", "data": paused});
+        let set = |option: &str| format!("{{\"command\":[\"set\",\"{option}\",\"yes\"]}}\n");
+        assert!(!renderer.look_after(now));
+        assert_eq!(mpv.asked(), OBSERVE);
+        mpv.say(paused(true));
+        renderer.look_after(now);
+        assert_eq!(mpv.asked(), set("mute"));
+        // mpvpaper's --auto-pause plays it once it is uncovered.
+        mpv.say(paused(false));
+        renderer.look_after(now);
+        assert_eq!(mpv.asked(), set("pause"));
+
+        // mpv is gone: looked for again, but not at every poll. (Another test's
+        // new process may still hold the stream, so dropping it isn't enough.)
+        let gone = mpv.stream.take().unwrap();
+        gone.shutdown(std::net::Shutdown::Both).unwrap();
+        renderer.look_after(now + POLL);
+        assert_eq!(mpv.asked(), "");
+        renderer.look_after(now + SOUND_CHECK);
+        assert_eq!(mpv.asked(), OBSERVE);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Answers `count` requests of a connection each, and returns them.
+    fn answered(socket: &Path, count: usize) -> thread::JoinHandle<Vec<String>> {
+        let listener = UnixListener::bind(socket).unwrap();
+        thread::spawn(move || {
+            (0..count)
+                .map(|_| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = String::new();
+                    BufReader::new(stream.try_clone().unwrap())
+                        .read_line(&mut request)
+                        .unwrap();
+                    writeln!(stream, "{}", json!({"data": null, "error": "success"})).unwrap();
+                    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+                    let said = |at: usize| request["command"][at].as_str().unwrap().to_string();
+                    format!("{} {}", said(1), said(2))
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn sound_comes_on_at_its_new_volume_and_before_the_picture() {
+        let (root, socket) = scratch_socket("mpv-order");
+        let mut renderer = sounding(&socket);
+        let mpv = answered(&socket, 5);
         assert!(renderer.set_volume(false, 30));
         renderer.set_paused(true).unwrap();
-        renderer.look_after(renderer.next_check, SLOW_CHECK);
+        renderer.set_paused(false).unwrap();
         assert_eq!(
             mpv.join().unwrap(),
-            [
-                r#"{"command":["set","volume","30"]}"#,
-                r#"{"command":["set","aid","auto"]}"#,
-                r#"{"command":["set","pause","yes"]}"#,
-                r#"{"command":["set","pause","yes"]}"#,
-            ]
+            ["volume 30", "aid auto", "pause yes", "mute no", "pause no"]
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -2796,43 +2965,23 @@ palette = { kind = "keep" }
     }
 
     #[test]
-    fn videos_that_do_not_answer_hold_the_service_up_briefly() {
-        let (root, _) = scratch_socket("mpv-silent");
-        let mut driver = driver_without_renderers();
-        let silent: Vec<_> = (0..3)
-            .map(|output| {
-                let socket = root.join(format!("{output}.sock"));
-                let listener = UnixListener::bind(&socket).unwrap();
-                let mut command = Command::new("/bin/sh");
-                command.args(["-c", "sleep 30"]).process_group(0);
-                let mut renderer = Mpvpaper::new();
-                renderer.child = Some(command.spawn().unwrap());
-                renderer.socket = Some(socket);
-                renderer.muted = false;
-                driver.videos.insert(
-                    output.to_string(),
-                    ActiveVideo {
-                        renderer,
-                        entry: video_entry(),
-                        output: output.to_string(),
-                    },
-                );
-                listener
-            })
-            .collect();
-        // Each poll waits for one of them, and none is waited for again soon.
-        for limit in [
-            CHECK_LIMIT * 2,
-            CHECK_LIMIT * 2,
-            CHECK_LIMIT * 2,
-            CHECK_LIMIT / 2,
-        ] {
-            let started = Instant::now();
-            assert!(driver.poll_failures().is_empty());
-            assert!(started.elapsed() < limit, "{:?}", started.elapsed());
+    fn a_video_that_does_not_answer_is_not_waited_for() {
+        let (root, silent) = scratch_socket("mpv-silent");
+        let full = root.join("full.sock");
+        let _listener = UnixListener::bind(&silent).unwrap();
+        let _stalled = stalled_endpoint(&full);
+        for socket in [silent, full] {
+            let mut renderer = sounding(&socket);
+            let start = Instant::now();
+            for look in 0..100 {
+                assert!(!renderer.look_after(start + POLL * look));
+            }
+            assert!(
+                start.elapsed() < Duration::from_millis(250),
+                "{:?}",
+                start.elapsed()
+            );
         }
-        drop(driver);
-        drop(silent);
         fs::remove_dir_all(root).unwrap();
     }
 

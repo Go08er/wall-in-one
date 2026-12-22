@@ -814,6 +814,29 @@ impl Mpvpaper {
         Ok(())
     }
 
+    /// Whether mpv answers. An mpv that was put away needs no answer.
+    fn answers(&self) -> Result<(), String> {
+        let path = self.socket.as_ref();
+        let path = path.ok_or("mpvpaper IPC socket is not configured")?;
+        let deadline = Instant::now() + IPC_DEADLINE;
+        let harmless = json!(["get_property", "pause"]);
+        mpv_ipc(path, &harmless, deadline, &IPC_ABANDONED).map(drop)
+    }
+
+    /// Sends mpv all of `live_options` without waiting for it: as one text
+    /// command, which has no reply.
+    fn tell(&self) {
+        let Some(socket) = &self.socket else {
+            return;
+        };
+        let options = self.live_options();
+        let command = options.map(|(name, value)| format!("set {name} {value}"));
+        // As in `Watch::open`.
+        let deadline = Instant::now() + Duration::from_millis(1);
+        let _ = connect_until(socket, deadline, &IPC_ABANDONED)
+            .and_then(|mut stream| writeln!(stream, "{}", command.join("; ")));
+    }
+
     /// What was seen of the video no longer counts: its sound or pause changes.
     fn look_anew(&mut self) {
         self.watch = None;
@@ -1064,13 +1087,16 @@ impl VideoRenderer for Mpvpaper {
     }
 
     fn set_paused(&mut self, paused: bool) -> Result<(), String> {
+        if paused == (self.pause_transport != PauseTransport::None) {
+            return Ok(());
+        }
         self.look_anew();
         if paused {
-            if self.pause_transport != PauseTransport::None {
-                return Ok(());
-            }
+            // A pause it did not answer in time would still reach it, and
+            // could do so after the signal that plays it again.
+            let answers = self.answers();
             self.pause_transport = PauseTransport::Ipc;
-            match self.update(&["pause"]) {
+            match answers.and_then(|()| self.update(&["pause"])) {
                 Ok(()) => Ok(()),
                 Err(ipc_error) => {
                     self.pause_transport = PauseTransport::None;
@@ -1091,6 +1117,9 @@ impl VideoRenderer for Mpvpaper {
                 PauseTransport::Signal => {
                     self.signal(libc::SIGCONT)?;
                     self.pause_transport = PauseTransport::None;
+                    // It has not heard of a new volume. Without a socket yet,
+                    // it reads the file.
+                    self.tell();
                     Ok(())
                 }
                 PauseTransport::Ipc => {
@@ -1109,10 +1138,16 @@ impl VideoRenderer for Mpvpaper {
         }
     }
     fn set_volume(&mut self, muted: bool, volume: u8) -> bool {
+        if muted != self.muted {
+            self.look_anew();
+        }
         self.muted = muted;
         self.volume = volume;
         self.silenced &= !muted;
-        self.look_anew();
+        if self.pause_transport == PauseTransport::Signal {
+            // It can't answer; it is told once it goes on.
+            return self.remember().is_ok();
+        }
         self.update(&["volume", "aid"]).is_ok()
     }
 }
@@ -2881,6 +2916,38 @@ palette = { kind = "keep" }
         renderer.look_anew();
         let later = renderer.next_watch + SOUND_STALL * 2;
         assert!(stopped_after(&mut renderer, &mut mpv, later, clocks(), None).is_none());
+        // Another volume or a second Play doesn't: a frozen video would wait
+        // for as long as someone tries them.
+        drop(mpv);
+        assert!(renderer.set_volume(false, 40));
+        renderer.set_paused(false).unwrap();
+        assert!(renderer.watch.is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_video_stopped_by_a_signal_hears_everything_once_it_goes_on() {
+        let (root, socket) = scratch_socket("mpv-signal");
+        let mut renderer = sounding(&socket);
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 30"]).process_group(0);
+        renderer.child = Some(command.spawn().unwrap());
+        // It has no socket yet, so it is stopped, and can't be asked.
+        renderer.set_paused(true).unwrap();
+        assert_eq!(renderer.pause_transport, PauseTransport::Signal);
+        assert!(renderer.set_volume(true, 10));
+        let kept = fs::read_to_string(live_file(&socket)).unwrap();
+        assert_eq!(kept, "volume=10\naid=no\nmute=no\npause=no\n");
+        renderer.set_paused(false).unwrap();
+        renderer.set_paused(true).unwrap();
+        // The next one has a socket when it goes on.
+        let mut mpv = FakeMpv::new(&socket);
+        renderer.set_paused(false).unwrap();
+        assert_eq!(
+            mpv.asked(),
+            "set volume 10; set aid no; set mute no; set pause no\n"
+        );
+        renderer.stop();
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2928,8 +2995,9 @@ palette = { kind = "keep" }
                         .unwrap();
                     writeln!(stream, "{}", json!({"data": null, "error": "success"})).unwrap();
                     let request: serde_json::Value = serde_json::from_str(&request).unwrap();
-                    let said = |at: usize| request["command"][at].as_str().unwrap().to_string();
-                    format!("{} {}", said(1), said(2))
+                    let words: Vec<String> =
+                        serde_json::from_value(request["command"].clone()).unwrap();
+                    words[1..].join(" ")
                 })
                 .collect()
         })
@@ -2939,13 +3007,20 @@ palette = { kind = "keep" }
     fn sound_comes_on_at_its_new_volume_and_before_the_picture() {
         let (root, socket) = scratch_socket("mpv-order");
         let mut renderer = sounding(&socket);
-        let mpv = answered(&socket, 5);
+        let mpv = answered(&socket, 6);
         assert!(renderer.set_volume(false, 30));
         renderer.set_paused(true).unwrap();
         renderer.set_paused(false).unwrap();
         assert_eq!(
             mpv.join().unwrap(),
-            ["volume 30", "aid auto", "pause yes", "mute no", "pause no"]
+            [
+                "volume 30",
+                "aid auto",
+                "pause",
+                "pause yes",
+                "mute no",
+                "pause no"
+            ]
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -2997,16 +3072,7 @@ palette = { kind = "keep" }
         ));
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("mpv.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let responder = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = String::new();
-            BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut request)
-                .unwrap();
-            assert!(request.contains(r#"["set","pause","yes"]"#), "{request}");
-            stream.write_all(b"{\"error\":\"success\"}\n").unwrap();
-        });
+        let mpv = answered(&socket, 2);
 
         let mut command = Command::new("/bin/sh");
         command
@@ -3020,7 +3086,7 @@ palette = { kind = "keep" }
         renderer.socket = Some(socket.clone());
 
         renderer.set_paused(true).unwrap();
-        responder.join().unwrap();
+        assert_eq!(mpv.join().unwrap(), ["pause", "pause yes"]);
         fs::remove_file(&socket).unwrap();
         let error = renderer.set_paused(false).unwrap_err();
         assert!(error.contains("mpvpaper IPC on"), "{error}");

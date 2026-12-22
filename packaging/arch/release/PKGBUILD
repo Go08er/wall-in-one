@@ -1,7 +1,7 @@
 # Maintainer: goober <149829787+Go08er@users.noreply.github.com>
 
 pkgname=wall-in-one
-pkgver=0.4.2
+pkgver=0.4.3
 pkgrel=1
 pkgdesc='Wallpaper manager for Wayland with Noctalia palette sync'
 arch=(x86_64 aarch64)
@@ -41,7 +41,7 @@ optdepends=(
   'linux-wallpaperengine: Wallpaper Engine scenes (AUR: linux-wallpaperengine-git)'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('354b9e718bc6825796ec17ee94f2debfe83a7fb56cec96a519088ef5f7b432ef')
+sha256sums=('e92751132bc3de5d2ed4eae0818d86a87073c7e2f824ebcd2bf6931bf83da8cb')
 
 prepare() {
   cd "$pkgname-$pkgver"
@@ -103,7 +103,6 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/user" \
     "$data/systemd/wall-in-one.service" \
-    "$data/systemd/wall-in-one-health-sync.service" \
     "$data/systemd/wall-in-one-health-sync.timer"
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

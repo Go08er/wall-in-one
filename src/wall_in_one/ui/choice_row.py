@@ -17,9 +17,7 @@ from gi.repository import Adw, Gtk, Pango
 from wall_in_one.ui.plain_text import plain
 
 
-def choice_row(
-    title: str, subtitle: str = "", model: Gtk.StringList | None = None
-) -> Adw.ComboRow:
+def choice_row(title: str, subtitle: str = "", model: Gtk.StringList | None = None) -> Adw.ComboRow:
     """An `Adw.ComboRow` over a `Gtk.StringList`."""
     row = plain(
         Adw.ComboRow,

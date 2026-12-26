@@ -95,6 +95,17 @@ This started as a Noctalia plugin. A separate application gives library editing,
 downloads, and previews their own window and worker processes, while a small
 runtime keeps wallpaper playback running after that window closes.
 
+## Other desktops and shells
+
+Wall-in-One is built around the Noctalia desktop shell: Noctalia shows the plain
+pictures, colour sync uses its palette, and the companion plugin is a Noctalia
+plugin. I am open to supporting other ecosystems, such as Hyprland's own tools,
+KDE Plasma, and other popular desktops or shells, if someone steps up to
+maintain that support over time rather than only sending it once. Without a
+maintainer, it isn't planned. To start,
+[open an issue](https://github.com/Go08er/wall-in-one/issues) saying which
+desktop you want to support and that you'd maintain it.
+
 ## Install
 
 A Nix flake, so there is nothing to build by hand and no Python environment to
